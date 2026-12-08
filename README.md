@@ -5,6 +5,23 @@ Byggd med three.js + WebXR, stadsmodellen genereras från OpenStreetMap.
 
 **Spela:** https://githeadache.github.io/3d-umea/ – öppna i Quest-webbläsaren och tryck **ENTER VR**.
 
+## Staden
+
+- **Tak:** sadeltak, valmat, pyramid, mansard, brutet tak, pulpet och kupol. Formen tas från OSM:s `roof:shape`
+  där den finns, annars väljs en rimlig form efter byggnadstyp (villor sadeltak, lamellhus låga sadeltak,
+  kontor/industri platta tak). Taken är också kollisionsytor – drönaren kan landa på nocken.
+- **Färger:** OSM-taggar (`building:colour`, `roof:colour`, material som tegel/trä/glas/koppar), annars
+  typiska Umeå-färger (falurött, gult, vitt, tegel; tak i svart, tegelrött, plåt).
+- **Fasader:** fönster ritas i en shader – vanliga fönster per våning, glasfasader, villafönster med vit karm
+  och lärkpanel – och tonas ut på avstånd så att de inte flimrar i VR.
+- **3D-delar:** `building:part` från OSM (t.ex. Väven) ersätter grundkonturen.
+- **50 landmärken** i `scripts/landmarks.mjs` (Wikidata-kopplade i OSM + Visit Umeås arkitekturguide), t.ex.
+  Stadskyrkan med torn och spira, Rådhuset med pyramidtak och torn, Väven, Bildmuseet och konsthögskolan i lärk,
+  Scandic Plaza (14 våningar), Östbergs villor längs Västra Strandgatan och Umeå Östras glaskub.
+  Höjder och färger som inte står i OSM är uppskattningar.
+- **Träd:** ~14 000 – alla karterade enskilda träd (mest björk), alléer, utspridda träd i parker och på
+  kyrkogårdar (undviker gångvägar, hus och planer) och skog i utkanten. Fyra typer: björk, lövträd, gran, poppel.
+
 ## Ringbanan (valfri)
 
 Som standard flyger du fritt och tittar dig omkring. Tryck **T** (klicka vänster spak i VR, X/□ på handkontroll)
@@ -44,10 +61,11 @@ npm run dev          # https på port 5173 – öppna https://<datorns-ip>:5173 
 
 ## Kartdata
 
-`data/umea.json` är förgenererad. Uppdatera eller ändra området (`BBOX` i skriptet):
+`data/umea.json` är förgenererad. Bygg om (rådata cachas i `scripts/.cache`) eller hämta nytt:
 
 ```sh
-npm run fetch-osm
+npm run fetch-osm              # bearbeta om från cache
+npm run fetch-osm -- --refresh # hämta ny data från Overpass
 ```
 
 Data © OpenStreetMap-bidragsgivare, ODbL.
@@ -55,7 +73,10 @@ Data © OpenStreetMap-bidragsgivare, ODbL.
 ## Struktur
 
 - `scripts/fetch-osm.mjs` – hämtar OSM via Overpass, projicerar till meter kring Rådhustorget
-- `src/city.js` – byggnader (extruderade, fönstertextur), vägar, broar, älven, grönytor, träd, kollisionsrutnät
+- `scripts/landmarks.mjs` – de 50 landmärkena med form och färg
+- `src/city.js` – mark, vägar, broar, älven, grönytor
+- `src/buildings.js` – hus, takformer, fönster-shader, kollision
+- `src/trees.js` – instansierade träd
 - `src/drone.js` – drönarmodell och flygfysik
 - `src/course.js` – ringbanan, tidtagning och rekord
 - `src/input.js` – Quest-kontroller, gamepad, tangentbord

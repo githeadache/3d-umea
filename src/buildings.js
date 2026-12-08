@@ -1,0 +1,291 @@
+import * as THREE from 'three';
+
+// Byggnader med riktiga takformer. Varje tak beskrivs som "minimum av plan":
+// sadeltak = 2 plan, valmat = 4, mansard = 8 osv. Fotavtrycket klipps i en bit
+// per plan och trianguleras, så att takfall, åsar och gavlar blir exakta och
+// väggarna når precis upp till taket (gavelspetsar utan fönster).
+
+const signedArea = (r) => { let s = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
+
+function obb(r) {
+  let best = null;
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length];
+    let ux = b[0] - a[0], uz = b[1] - a[1];
+    const L = Math.hypot(ux, uz); if (L < 0.3) continue;
+    ux /= L; uz /= L;
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const p of r) { const u = p[0] * ux + p[1] * uz, v = -p[0] * uz + p[1] * ux; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+    const A = (u1 - u0) * (v1 - v0);
+    if (!best || A < best.A) best = { A, u0, u1, v0, v1, ux, uz };
+  }
+  let { u0, u1, v0, v1, ux, uz } = best;
+  if (v1 - v0 > u1 - u0) { [ux, uz] = [-uz, ux]; [u0, u1, v0, v1] = [v0, v1, -u1, -u0]; }
+  const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
+  return { cx: cu * ux - cv * uz, cz: cu * uz + cv * ux, ux, uz, hl: (u1 - u0) / 2, hw: (v1 - v0) / 2 };
+}
+
+// Plan i lokala koordinater (u längs åsen, v tvärs): h = a*u + b*v + c → världsplan {A,B,C}
+function roofPlanes(ring, shape, rh, across) {
+  const o = obb(ring);
+  let { ux, uz, hl, hw } = o;
+  if (across) { [ux, uz] = [-uz, ux]; [hl, hw] = [hw, hl]; }
+  const local = [];
+  const k = rh / Math.max(hw, 0.5);
+  const ends = Math.max(0, hl - hw);
+  switch (shape) {
+    case 'gabled':
+      local.push([0, -k, rh], [0, k, rh]); break;
+    case 'hipped':
+      local.push([0, -k, rh], [0, k, rh], [-k, 0, rh + k * ends], [k, 0, rh + k * ends]); break;
+    case 'pyramidal': {
+      const k2 = rh / Math.max(hl, 0.5);
+      local.push([0, -k, rh], [0, k, rh], [-k2, 0, rh], [k2, 0, rh]); break;
+    }
+    case 'skillion':
+      local.push([0, rh / (2 * hw), rh / 2]); break;
+    case 'gambrel': case 'mansard': {
+      // Brant nedre takfall upp till 65 % av höjden, flackt övre
+      const kl = (0.65 * rh) / (0.4 * hw), ku = (0.35 * rh) / (0.6 * hw);
+      local.push([0, -kl, kl * hw], [0, kl, kl * hw], [0, -ku, rh], [0, ku, rh]);
+      if (shape === 'mansard') local.push([-kl, 0, kl * hl], [kl, 0, kl * hl], [-ku, 0, rh + ku * ends], [ku, 0, rh + ku * ends]);
+      break;
+    }
+    case 'dome': {
+      const Rr = Math.max(hl, hw);
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2, cu = Math.cos(a), cv = Math.sin(a);
+        local.push([-cu * 1.7 * rh / Rr, -cv * 1.7 * rh / Rr, 1.7 * rh], [-cu * 0.5 * rh / Rr, -cv * 0.5 * rh / Rr, rh]);
+      }
+      break;
+    }
+    default: return null;
+  }
+  // u = (x-cx)*ux + (z-cz)*uz ; v = -(x-cx)*uz + (z-cz)*ux
+  return local.map(([a, b, c]) => {
+    const A = a * ux - b * uz, B = a * uz + b * ux;
+    return { A, B, C: c - A * o.cx - B * o.cz };
+  });
+}
+const evalPlane = (p, x, z) => p.A * x + p.B * z + p.C;
+const roofAt = (planes, x, z) => { let m = Infinity; for (const p of planes) m = Math.min(m, evalPlane(p, x, z)); return Math.max(0, m); };
+
+// Sutherland–Hodgman mot halvplanet f(x,z) <= 0, f linjär
+function clipHalf(poly, fa, fb, fc) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    const dp = fa * p[0] + fb * p[1] + fc, dq = fa * q[0] + fb * q[1] + fc;
+    if (dp <= 0) out.push(p);
+    if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) { const t = dp / (dp - dq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+  }
+  return out;
+}
+
+class Buf {
+  constructor() { this.pos = []; this.nor = []; this.col = []; this.uv = []; this.win = []; }
+  v(x, y, z, nx, ny, nz, c, u = 0, w = 0, win = 0) {
+    this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.col.push(c.r, c.g, c.b); this.uv.push(u, w); this.win.push(win);
+  }
+  geometry(withWin) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    if (withWin) {
+      g.setAttribute('aWallUv', new THREE.Float32BufferAttribute(this.uv, 2));
+      g.setAttribute('aWin', new THREE.Float32BufferAttribute(this.win, 1));
+    }
+    return g;
+  }
+}
+
+function wallMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nvarying vec2 vWallUv;\nvarying float vWin;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWallUv = aWallUv; vWin = aWin;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vWallUv;\nvarying float vWin;')
+      .replace('#include <map_fragment>', `
+        {
+          vec2 c = fract(vWallUv);
+          vec2 fw = fwidth(vWallUv);
+          float blur = clamp(max(fw.x, fw.y) * 2.2 - 0.35, 0.0, 1.0);
+          vec3 base = diffuseColor.rgb;
+          vec3 col = base, avg = base;
+          vec3 glass = vec3(0.07, 0.09, 0.12) + vec3(0.06, 0.08, 0.1) * c.y;
+          if (vWin > 0.5 && vWin < 1.5) {
+            // Vanliga fönster i rader per våning
+            float w = smoothstep(0.24, 0.27, c.x) * (1.0 - smoothstep(0.73, 0.76, c.x)) * smoothstep(0.26, 0.29, c.y) * (1.0 - smoothstep(0.76, 0.79, c.y));
+            float sill = smoothstep(0.22, 0.24, c.y) * (1.0 - smoothstep(0.26, 0.27, c.y)) * step(0.24, c.x) * step(c.x, 0.76);
+            col = mix(base, glass, w) + sill * 0.08;
+            avg = mix(base, glass, 0.24);
+          } else if (vWin > 1.5 && vWin < 2.5) {
+            // Glasfasad: stora rutor med smala profiler
+            float f = max(1.0 - smoothstep(0.03, 0.06, c.x), 1.0 - smoothstep(0.04, 0.08, c.y));
+            vec3 g2 = mix(base * 0.45, vec3(0.32, 0.42, 0.5), 0.45 + 0.2 * c.y);
+            col = mix(g2, base * 1.05, f);
+            avg = mix(g2, base, 0.12);
+          } else if (vWin > 2.5 && vWin < 3.5) {
+            // Villa/trähus: liten spröjsad ruta med vit karm
+            float frame = smoothstep(0.30, 0.32, c.x) * (1.0 - smoothstep(0.68, 0.70, c.x)) * smoothstep(0.30, 0.32, c.y) * (1.0 - smoothstep(0.80, 0.82, c.y));
+            float w = smoothstep(0.34, 0.36, c.x) * (1.0 - smoothstep(0.64, 0.66, c.x)) * smoothstep(0.34, 0.36, c.y) * (1.0 - smoothstep(0.76, 0.78, c.y));
+            float bar = 1.0 - smoothstep(0.0, 0.015, abs(c.x - 0.5)) * 0.0;
+            bar = step(0.012, abs(c.x - 0.5));
+            col = mix(mix(base, vec3(0.85), frame), glass, w * bar);
+            avg = mix(base, vec3(0.5), 0.15);
+          } else if (vWin > 3.5) {
+            // Lärkpanel: tätt stående lister i olika nyans
+            float s = fract(vWallUv.x * 9.0);
+            float k = 0.82 + 0.18 * smoothstep(0.1, 0.3, s) * (1.0 - smoothstep(0.7, 0.9, s));
+            col = base * k; avg = base * 0.92;
+          }
+          diffuseColor.rgb = mix(col, avg, blur);
+        }`);
+  };
+  return m;
+}
+
+const tmpC = new THREE.Color();
+const ROOF_LIFT = new THREE.Color(0.32, 0.33, 0.35);
+const lin = (hex) => tmpC.set(hex).convertSRGBToLinear().clone();
+
+function addWall(buf, a, b, y0, ya, yb, c, u0, len, uScale, fh, win, nx, nz) {
+  // Fyrhörning från y0 upp till ya (vid a) och yb (vid b)
+  const u1 = u0 + len / uScale, v0 = y0 / fh, va = ya / fh, vb = yb / fh;
+  buf.v(a[0], y0, a[1], nx, 0, nz, c, u0, v0, win); buf.v(b[0], y0, b[1], nx, 0, nz, c, u1, v0, win); buf.v(b[0], yb, b[1], nx, 0, nz, c, u1, vb, win);
+  buf.v(a[0], y0, a[1], nx, 0, nz, c, u0, v0, win); buf.v(b[0], yb, b[1], nx, 0, nz, c, u1, vb, win); buf.v(a[0], ya, a[1], nx, 0, nz, c, u0, va, win);
+}
+
+function emitWalls(buf, ring, outward, base, eave, planes, c, win, fh) {
+  // outward: ringen orienteras så att normalen pekar ut från byggnaden
+  let r = ring;
+  if ((signedArea(r) > 0) === outward) r = r.slice().reverse();
+  const uScale = win === 3 ? 4.6 : win === 2 ? 1.8 : 3.4;
+  let u = 0;
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+    if (len < 0.05) continue;
+    const nx = -dz / len, nz = dx / len;
+    // Dela väggen där takets "vinnande" plan byter (gavelspetsar)
+    const ts = [0, 1];
+    if (planes && planes.length > 1) {
+      for (let p = 0; p < planes.length; p++) for (let q = p + 1; q < planes.length; q++) {
+        const fa = evalPlane(planes[p], a[0], a[1]) - evalPlane(planes[q], a[0], a[1]);
+        const fb = evalPlane(planes[p], b[0], b[1]) - evalPlane(planes[q], b[0], b[1]);
+        if ((fa < 0 && fb > 0) || (fa > 0 && fb < 0)) ts.push(fa / (fa - fb));
+      }
+      ts.sort((x, y) => x - y);
+    }
+    for (let k = 0; k < ts.length - 1; k++) {
+      const t0 = ts[k], t1 = ts[k + 1];
+      if (t1 - t0 < 1e-4) continue;
+      const p0 = [a[0] + dx * t0, a[1] + dz * t0], p1 = [a[0] + dx * t1, a[1] + dz * t1];
+      const sl = len * (t1 - t0);
+      addWall(buf, p0, p1, base, eave, eave, c, u / uScale, sl, uScale, fh, win, nx, nz);
+      if (planes) {
+        const h0 = roofAt(planes, p0[0], p0[1]), h1 = roofAt(planes, p1[0], p1[1]);
+        if (h0 > 0.02 || h1 > 0.02) addWall(buf, p0, p1, eave, eave + h0, eave + h1, c, u / uScale, sl, uScale, fh, 0, nx, nz);
+      }
+      u += sl;
+    }
+  }
+}
+
+function emitRoof(buf, ring, holes, eave, planes, c) {
+  const tri = (poly, hls, hOf, nrm) => {
+    if (poly.length < 3 || Math.abs(signedArea(poly)) < 0.05) return;
+    let idx;
+    try {
+      idx = THREE.ShapeUtils.triangulateShape(poly.map((p) => new THREE.Vector2(p[0], p[1])), hls.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1]))));
+    } catch { return; }
+    const all = poly.concat(...hls);
+    for (const t of idx) {
+      let [p, q, s] = t.map((i) => all[i]);
+      const cy = (q[1] - p[1]) * (s[0] - p[0]) - (q[0] - p[0]) * (s[1] - p[1]);
+      if (cy < 0) [q, s] = [s, q];
+      for (const v of [p, q, s]) buf.v(v[0], hOf(v), v[1], nrm[0], nrm[1], nrm[2], c);
+    }
+  };
+  if (!planes) { tri(ring, holes, () => eave, [0, 1, 0]); return; }
+  for (let i = 0; i < planes.length; i++) {
+    let poly = ring;
+    for (let j = 0; j < planes.length && poly.length >= 3; j++) {
+      if (j === i) continue;
+      const pi = planes[i], pj = planes[j];
+      poly = clipHalf(poly, pi.A - pj.A, pi.B - pj.B, pi.C - pj.C);
+    }
+    const P = planes[i];
+    const n = new THREE.Vector3(-P.A, 1, -P.B).normalize();
+    tri(poly, [], (v) => eave + Math.max(0, evalPlane(P, v[0], v[1])), [n.x, n.y, n.z]);
+  }
+}
+
+export function buildBuildings(list) {
+  const walls = new Buf(), roofs = new Buf();
+  const colliders = [];
+  list.forEach((b, i) => {
+    const ring = b.r;
+    if (ring.length < 3) return;
+    const holes = b.ho || [];
+    const base = b.b || 0, eave = Math.max(base + 1, b.e), top = b.t;
+    const rh = top - eave;
+    const planes = b.s && rh > 0.3 ? roofPlanes(ring, b.s, rh, b.o) : null;
+    // Liten nyansvariation så att lika hus inte ser kopierade ut
+    const shade = 0.92 + ((i * 2654435761) % 1000) / 1000 * 0.14;
+    const wc = lin(b.wc).multiplyScalar(shade);
+    // Taken ljusas upp lite: mörka tak blir annars svarta i skuggsidan
+    const rc = lin(b.rc).lerp(ROOF_LIFT, 0.18).multiplyScalar(1.15 + ((i * 40503) % 100) / 1000);
+    const win = b.wt ?? 1;
+    const fh = b.fh || (win === 3 ? 2.8 : 3.1);
+    emitWalls(walls, ring, true, base, eave, planes, wc, win, fh);
+    for (const h of holes) emitWalls(walls, h, false, base, eave, null, wc, win, fh);
+    emitRoof(roofs, ring, holes, eave, planes, rc);
+
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+    colliders.push({ ring, base, eave, top, planes, minX: x0, maxX: x1, minZ: z0, maxZ: z1, name: b.n });
+  });
+  const wallMesh = new THREE.Mesh(walls.geometry(true), wallMaterial());
+  const roofMesh = new THREE.Mesh(roofs.geometry(false), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  return { meshes: [wallMesh, roofMesh], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };
+}
+
+function pointInRing(x, z, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+// Rutnät för kollision. hit() returnerar { top } = takets höjd just där, eller null.
+export class BuildingGrid {
+  constructor(colliders, cell = 40) {
+    this.cell = cell;
+    this.map = new Map();
+    for (const c of colliders)
+      for (let gx = Math.floor(c.minX / cell); gx <= Math.floor(c.maxX / cell); gx++)
+        for (let gz = Math.floor(c.minZ / cell); gz <= Math.floor(c.maxZ / cell); gz++) {
+          const k = gx * 100003 + gz;
+          if (!this.map.has(k)) this.map.set(k, []);
+          this.map.get(k).push(c);
+        }
+  }
+  hit(x, y, z, r = 0.4) {
+    const list = this.map.get(Math.floor(x / this.cell) * 100003 + Math.floor(z / this.cell));
+    if (!list) return null;
+    for (const c of list) {
+      if (x < c.minX - r || x > c.maxX + r || z < c.minZ - r || z > c.maxZ + r) continue;
+      if (y < c.base - r || y > c.top + r) continue;
+      if (!pointInRing(x, z, c.ring)) continue;
+      const top = c.planes ? c.eave + roofAt(c.planes, x, z) : c.eave;
+      if (y <= top + r) return { top, base: c.base, name: c.name };
+    }
+    return null;
+  }
+}

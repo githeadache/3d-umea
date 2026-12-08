@@ -87,7 +87,8 @@ const statusEl = document.getElementById('status');
 loadCity(renderer, new URL('../data/umea.json', import.meta.url)).then((c) => {
   city = c;
   scene.add(c.group);
-  statusEl.textContent = `Umeå laddat – ${c.stats.buildings} byggnader`;
+  statusEl.textContent = `Umeå laddat – ${c.stats.buildings} byggnader, ${c.stats.trees} träd`;
+  console.log("city stats", JSON.stringify(c.stats));
   setTimeout(() => statusEl.remove(), 2500);
   resetDrone();
 }).catch((e) => {
@@ -208,7 +209,7 @@ function drawHud() {
   hudTex.needsUpdate = true;
 }
 
-window.__sim = { drone, course, get camMode() { return camMode; } };
+window.__sim = { drone, course, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((time) => {
