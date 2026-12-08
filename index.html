@@ -11,6 +11,10 @@
     #help { position: fixed; left: 16px; bottom: 16px; background: rgba(10,18,28,.6); color: #e9f2f8; padding: 12px 16px; border-radius: 10px; font-size: 13px; line-height: 1.6; max-width: 340px; }
     #help b { color: #ffb347; }
     #help summary { cursor: pointer; font-weight: 600; }
+    #art { position: fixed; left: 16px; top: 16px; max-width: 380px; background: rgba(10,18,28,.72); color: #e9f2f8; padding: 12px 16px;
+      border-radius: 10px; font: 14px/1.45 system-ui, sans-serif; border-left: 4px solid #ffb347; z-index: 15; }
+    #art .art-n { font-weight: 700; font-size: 18px; color: #ffd27a; } #art .art-n span { font-weight: 400; font-size: 14px; color: #cfd8de; }
+    #art .art-m { font-weight: 600; } #art .art-k { color: #b9c7cf; } #art .art-d { margin-top: 6px; } #art .art-f { margin-top: 8px; font-size: 11px; color: #9fb0bb; }
     #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; display: none;
       background: radial-gradient(circle, rgba(255,255,255,.95) 0 2px, transparent 2.5px),
         linear-gradient(rgba(255,255,255,.8), rgba(255,255,255,.8)) center 0 / 2px 6px no-repeat,
@@ -21,6 +25,7 @@
 </head>
 <body>
   <div id="crosshair"></div>
+  <div id="art" hidden></div>
   <div id="status">Laddar Umeå…</div>
   <details id="help" open>
     <summary>Styrning</summary>
@@ -29,7 +34,9 @@
     <div><b>Handkontroll:</b> som Quest, Y/△ = kamera, X/□ = ringbanan.</div>
     <div><b>Autopilot</b>: styr du inte på 10 s flyger drönaren en åtta över centrum och Universitetet.</div>
     <div><b>Mobil</b>: två spakar på skärmen + dra med fingret för att titta.</div>
+    <div><b>Konstrundan</b>: tryck <b>K</b> (höger spak-klick i VR, knappen Konst på mobilen) – drönaren flyger mellan Umeås offentliga konstverk och visar fakta om dem. N/B = nästa/förra.</div>
     <div><b>Ringbanan</b> (valfri): tryck <b>T</b> eller klicka vänster spak i VR – 15 ringar under broarna, med tidtagning.</div>
+    <div style="font-size:11px;opacity:.75;margin-top:6px">Karta © OpenStreetMap · Satellitbild: Sentinel-2 cloudless 2016 by EOX (Copernicus Sentinel data 2016), CC BY 4.0</div>
   </details>
   <script type="importmap">
     { "imports": {
@@ -37,6 +44,6 @@
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
     } }
   </script>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/main.js?v=7"></script>
 </body>
 </html>

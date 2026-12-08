@@ -27,10 +27,19 @@ export function terrainGeometry() {
     const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
     idx[n++] = a; idx[n++] = c; idx[n++] = b; idx[n++] = b; idx[n++] = c; idx[n++] = d;
   }
+  const uv = new Float32Array(nx * nz * 2);
+  for (let k = 0; k < nx * nz; k++) { const [u, v] = groundUv(pos[k * 3], pos[k * 3 + 2]); uv[k * 2] = u; uv[k * 2 + 1] = v; }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeVertexNormals();
   return g;
 }
 export const hasTerrain = () => !!T;
+
+// Texturkoordinat i satellitbilden (data/ground.jpg täcker terrängrutnätet)
+export function groundUv(x, z) {
+  const W = (T.nx - 1) * T.step, H = (T.nz - 1) * T.step;
+  return [Math.min(1, Math.max(0, (x - T.x0) / W)), 1 - Math.min(1, Math.max(0, (z - T.z0) / H))];
+}

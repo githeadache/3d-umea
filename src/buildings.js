@@ -119,7 +119,10 @@ function wallMaterial() {
           vec3 base = diffuseColor.rgb;
           vec3 col = base, avg = base;
           vec3 glass = vec3(0.07, 0.09, 0.12) + vec3(0.06, 0.08, 0.1) * c.y;
-          if (vWin > 4.5 && vWallUv.y < 1.0) {
+          if (vWallUv.y < 0.0) {
+            // Sockel under golvnivån (hus i sluttning)
+            col = base * 0.6; avg = col;
+          } else if (vWin > 4.5 && vWallUv.y < 1.0) {
             // Skyltfönster i bottenvåningen med skyltband ovanför
             float w = smoothstep(0.05, 0.08, c.x) * (1.0 - smoothstep(0.92, 0.95, c.x)) * smoothstep(0.08, 0.11, c.y) * (1.0 - smoothstep(0.74, 0.77, c.y));
             float sign = smoothstep(0.80, 0.82, c.y) * (1.0 - smoothstep(0.94, 0.96, c.y));
@@ -364,6 +367,17 @@ function buildExtras(extras) {
       m.position.set((a[0] + b[0]) / 2 + nx * 0.12, e.y, (a[1] + b[1]) / 2 + nz * 0.12);
       m.rotation.y = Math.atan2(nx, nz);
       meshes.push(m);
+    } else if (e.kind === 'helipad') {
+      // Helikopterplatta: grön ruta med vit ring och H
+      const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+      const g = cv.getContext('2d');
+      g.fillStyle = '#3d6b4a'; g.fillRect(0, 0, 256, 256);
+      g.strokeStyle = '#f2f2ee'; g.lineWidth = 12; g.beginPath(); g.arc(128, 128, 100, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#f2f2ee'; g.font = '700 150px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('H', 128, 136);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(e.size, e.size).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: tex }));
+      m.position.set(e.x, e.y, e.z); m.rotation.y = Math.atan2(e.ux, e.uz);
+      meshes.push(m);
     } else if (e.kind === 'flags') {
       const { a, b, nx, nz } = e.f;
       const ux = (b[0] - a[0]) / e.f.len, uz = (b[1] - a[1]) / e.f.len;
@@ -391,11 +405,13 @@ export function buildBuildings(list) {
   const walls = new Buf(), roofs = new Buf();
   const colliders = [], extras = [];
   list.forEach((b, i) => {
-    floorBase = b.g || 0;
+    const g = b.g || 0;
+    floorBase = g;
     const ring = b.r;
     if (ring.length < 3) return;
     const holes = b.ho || [];
-    const base = b.b || 0, eave = Math.max(base + 1, b.e), top = b.t;
+    // Golvet på markens medelhöjd; fristående hus får sockel ned till lägsta marken
+    const base = b.b ? b.b + g : Math.min(g, b.gm ?? g) - 0.4, eave = Math.max(g + (b.b || 0) + 1, b.e + g), top = b.t + g;
     const rh = top - eave;
     const planes = b.s && rh > 0.3 ? roofPlanes(ring, b.s, rh, b.o) : null;
     // Liten nyansvariation så att lika hus inte ser kopierade ut
@@ -423,6 +439,7 @@ export function buildBuildings(list) {
       if (fc) extras.push({ kind: 'sign', f: fc, t: b.sg.t, bg: b.sg.bg, fg: b.sg.fg, h, y: eave - h * 0.5 - (b.dt ? 0.9 : 0.4) });
     }
     if (b.fl) { const fc = facade(ring, b.fl.d); if (fc) extras.push({ kind: 'flags', f: fc, n: b.fl.n || 3 }); }
+    if (b.hp) { const o = obb(ring); extras.push({ kind: 'helipad', x: o.cx, z: o.cz, y: eave + 0.08, size: Math.min(18, o.hw * 1.6, o.hl * 1.6), ux: o.ux, uz: o.uz }); }
 
     // Detaljer: takbrädd + aggregat på platta tak, skorstenar på branta
     const A = Math.abs(signedArea(ring));

@@ -50,6 +50,29 @@ kajbryggorna. Restaurangbåten **Sjöbris** (ångbåt från 1915) ligger vid sin
 
 Färger och höjder som inte står i OSM är uppskattningar.
 
+### Universitetet, NUS, Volvo och Gammlia
+
+Alla hus inom respektive område (OSM-polygoner) får en gemensam stil när de saknar egna färgtaggar:
+tegelcampus med listverk och skylt på Universitetsledningshuset, NUS i gul betong med helikopterplatta och skylt
+på det högsta huset, Volvos hyttfabrik på Böleäng med ljusgrå plåthallar, VOLVO-skylt och ~180 färdiga hytter
+på uppställningsytorna, samt Gammlia friluftsmuseum med timmerhus, Västerbottens museum och en väderkvarn
+med snurrande vingar.
+
+### Marken
+
+Marken är en satellitbild: Sentinel-2 cloudless 2016 av EOX (s2maps.eu), CC BY 4.0, *Contains modified Copernicus
+Sentinel data 2016*. Upplösningen är ~10 m, så vägar, vatten, torg och idrottsplaner ritas skarpt ovanpå.
+Husen står på markens medelhöjd i sitt fotavtryck, med sockel ned till lägsta punkten i sluttningar.
+
+## Konstrundan (Art lovers flight)
+
+Tryck **K** (höger spak-klick i VR, B/○ på handkontroll, knappen *Konst* på mobilen). Drönaren flyger mellan
+Umeås 60 namngivna offentliga konstverk och minnesmärken i OSM (Standing Man, Listen, Plensas Julia och
+Heart of trees, Tony Craggs Line of thoughts, Gormleys Rhysome II, campusets skulpturer …), går ned, kretsar runt
+varje verk och visar namn, konstnär, år, material och beskrivning. **N**/**B** = nästa/förra, valfri styrning pausar.
+Verken visas som enkla markörer (sockel + form efter typ och material), inte som kopior av konstverken.
+Hela rundan är ~15 km och tar ~40 min.
+
 ## Autopilot
 
 Styr du inte på 10 sekunder tar autopiloten över och flyger en åtta på ~85 m höjd: en ögla över centrum och
@@ -116,6 +139,7 @@ npm run fetch-osm -- --refresh # hämta ny data från Overpass
 ```
 
 Data © OpenStreetMap-bidragsgivare, ODbL. Höjddata: AWS Terrain Tiles (Mapzen/Terrarium).
+Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0.
 
 ## Struktur
 
@@ -128,6 +152,8 @@ Data © OpenStreetMap-bidragsgivare, ODbL. Höjddata: AWS Terrain Tiles (Mapzen/
 - `src/boats.js` – båtar, bryggor och Sjöbris
 - `scripts/terrain.mjs` / `src/terrain.js` – höjddata och terräng
 - `src/autopilot.js` – automatisk åtta-rutt
+- `src/art.js` – konstverk och konstrundan
+- `scripts/ortho.mjs` – satellitbild som marktextur
 - `src/touch.js` – pekskärmsstyrning för mobil
 - `src/drone.js` – drönarmodell och flygfysik
 - `src/course.js` – ringbanan, tidtagning och rekord

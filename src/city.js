@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { buildBuildings, BuildingGrid } from './buildings.js';
 import { buildTrees } from './trees.js';
-import { buildLamps, buildCars } from './props.js';
+import { buildLamps, buildCars, buildCabs, buildMills } from './props.js';
 import { buildBoats } from './boats.js';
-import { setTerrain, groundAt, terrainGeometry, hasTerrain } from './terrain.js';
+import { buildArt } from './art.js';
+import { setTerrain, groundAt, terrainGeometry, hasTerrain, groundUv } from './terrain.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
 // varandra. Djupbufferten kan inte skilja dem på avstånd (z-fighting = flimmer),
@@ -250,9 +251,19 @@ export function pillarsAlong(pts, hAt, out) {
   }
 }
 
-export async function loadCity(renderer, url) {
-  const res = await fetch(url);
+export async function loadCity(renderer, url, version = '') {
+  const res = await fetch(url + version);
   const data = await res.json();
+  // Satellitbild som mark (Sentinel-2 cloudless 2016, EOX, CC BY 4.0)
+  let groundTex = null;
+  if (data.ortho) {
+    groundTex = await new THREE.TextureLoader().loadAsync(new URL('ground.jpg', url).href + version).catch(() => null);
+    if (groundTex) {
+      groundTex.colorSpace = THREE.SRGBColorSpace;
+      groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      groundTex.wrapS = groundTex.wrapT = THREE.ClampToEdgeWrapping;
+    }
+  }
   const group = new THREE.Group();
 
   const b = data.bounds;
@@ -260,17 +271,20 @@ export async function loadCity(renderer, url) {
   if (hasTerrain()) {
     // Stadsmark i datans område, omgiven av en sluttande kant ut mot horisonten
     const t = terrainGeometry();
-    const terrain = new THREE.Mesh(t, new THREE.MeshLambertMaterial({ color: '#8a8b7d' }));
+    const groundMat = groundTex ? new THREE.MeshLambertMaterial({ map: groundTex, color: new THREE.Color(1.18, 1.16, 1.1) }) : new THREE.MeshLambertMaterial({ color: '#8a8b7d' });
+    const terrain = new THREE.Mesh(t, groundMat);
     terrain.renderOrder = LAYER.ground;
     group.add(terrain);
-    group.add(apron(data.terrain));
+    group.add(apron(data.terrain, groundTex));
   } else {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#6d7a5a' }));
     ground.renderOrder = LAYER.ground;
     group.add(ground);
   }
 
-  const greenGeo = buildFlat(data.green, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#5f9e4a' : ['#6f9a4f', '#79a457', '#668f4a'][i % 3]));
+  // Med satellitbild syns gräs och skog redan i marken; då ritas bara idrottsplaner
+  const greenPolys = groundTex ? data.green.filter((p) => p.p) : data.green;
+  const greenGeo = buildFlat(greenPolys, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#5f9e4a' : ['#6f9a4f', '#79a457', '#668f4a'][i % 3]));
   const green = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
   group.add(flatMat(green.material, LAYER.green, green));
 
@@ -297,15 +311,20 @@ export async function loadCity(renderer, url) {
 
   const boats = buildBoats(data.boats || [], data.piers || []);
   for (const m of boats.meshes) group.add(m);
+  const cabs = buildCabs(data.cabs), mills = buildMills(data.mills);
+  for (const m of [...cabs.meshes, ...mills.meshes]) group.add(m);
+  const art = buildArt(data.art || []);
+  group.add(art.group);
+  const update = (t) => { boats.update(t); mills.update(t); };
 
   return {
-    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update: boats.update,
+    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, art: data.art || [],
     stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris) },
   };
 }
 
 // Mark utanför datans område: från terrängens kant ut mot horisonten
-function apron(t) {
+function apron(t, tex) {
   const { nx, nz, x0, z0, step, h } = t;
   const loop = [];
   for (let i = 0; i < nx; i++) loop.push([i, 0]);
@@ -315,7 +334,7 @@ function apron(t) {
   const edge = loop.map(([i, j]) => Math.max(0, h[j * nx + i] / 10));
   const avg = edge.reduce((s, v) => s + v, 0) / edge.length;
   const cx = x0 + (nx - 1) * step / 2, cz = z0 + (nz - 1) * step / 2;
-  const pos = [], col = [];
+  const pos = [], col = [], uvs = [];
   const inner = new THREE.Color('#8a8b7d').convertSRGBToLinear(), outer = new THREE.Color('#6d7a5a').convertSRGBToLinear();
   const P = loop.map(([i, j], k) => {
     const x = x0 + i * step, z = z0 + j * step;
@@ -323,13 +342,17 @@ function apron(t) {
   });
   for (let k = 0; k < P.length; k++) {
     const p = P[k], q = P[(k + 1) % P.length];
-    for (const [v, c] of [[p.a, inner], [p.b, outer], [q.a, inner], [q.a, inner], [p.b, outer], [q.b, outer]]) { pos.push(...v); col.push(c.r, c.g, c.b); }
+    for (const [v, c, src] of [[p.a, inner, p.a], [p.b, outer, p.a], [q.a, inner, q.a], [q.a, inner, q.a], [p.b, outer, p.a], [q.b, outer, q.a]]) {
+      pos.push(...v); col.push(c.r, c.g, c.b); uvs.push(...groundUv(src[0], src[2]));
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  // Med satellitbild: kantpixlarna dras ut mot horisonten (sömlöst)
+  const m = new THREE.Mesh(g, tex ? new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   m.renderOrder = LAYER.ground;
   return m;
 }

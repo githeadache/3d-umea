@@ -3,11 +3,12 @@
 //   node scripts/fetch-osm.mjs            hämtar (cachas i scripts/.cache)
 //   node scripts/fetch-osm.mjs --refresh  hämtar om från Overpass
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
-import { LANDMARKS } from './landmarks.mjs';
+import { LANDMARKS, AREAS } from './landmarks.mjs';
 import { buildTerrain, sampler } from './terrain.mjs';
+import { buildOrtho } from './ortho.mjs';
 
-// Söderut till och med Ön (Vakin, Öns reningsverk, Öbacka småbåtshamn)
-const BBOX = { s: 63.796, w: 20.215, n: 63.842, e: 20.330 };
+// Söderut till och med Ön (Vakin, Öbacka), västerut till Volvos fabrik på Böleäng
+const BBOX = { s: 63.796, w: 20.193, n: 63.842, e: 20.330 };
 const ORIGIN = { lat: 63.8258, lon: 20.2630 };
 const CACHE = new URL('./.cache/osm-raw.json', import.meta.url);
 
@@ -37,6 +38,9 @@ const query = `
   way["man_made"~"storage_tank|silo|wastewater_tank"](${bb}); way["man_made"="wastewater_plant"](${bb});
   way["landuse"="basin"](${bb}); way["natural"="water"]["water"~"basin|wastewater|reservoir"](${bb});
   node["name"="Sjöbris"](${bb});
+  way["amenity"~"university|hospital"](${bb}); relation["name"="Gammlia"](${bb}); way["landuse"="industrial"]["name"](${bb});
+  node["man_made"="windmill"](${bb}); node["name"="Gammlias väderkvarn"](${bb});
+  nwr["tourism"="artwork"](${bb}); nwr["historic"~"memorial|monument"](${bb});
   node["natural"="tree"](${bb}); way["natural"="tree_row"](${bb});
 );
 out geom;
@@ -264,6 +268,8 @@ function makeBuilding(el, ring, holes, idx, lm) {
   if (lm?.det) { b.dt = 1; if (lm.trim) b.tc = lm.trim; }
   if (lm?.sign) b.sg = lm.sign;
   if (lm?.flags) b.fl = lm.flags;
+  if (t['building:colour'] || t['building:material'] || t['roof:colour']) b._own = 1;
+  if (t['roof:shape']) b._rs = 1;
   return b;
 }
 
@@ -459,6 +465,43 @@ console.log(`Byggnader ${out.buildings.length} (dolda konturer ${hidden}, delar 
 const missing = LANDMARKS.filter((l) => !usedLm.has(l.match)).map((l) => l.match);
 if (missing.length) console.log('  ej hittade:', missing.join(', '));
 
+// ---------- Områdesstilar (Gammlia, Volvo, NUS, Universitetet) ----------
+{
+  const polys = AREAS.map((a) => {
+    const el = data.elements.find((e) => e.type[0] + e.id === a.area);
+    return { a, rings: el ? ringsOf(el) : [] };
+  });
+  const count = {};
+  for (const b of out.buildings) {
+    const c = centroid(b.r), A = Math.abs(area(b.r));
+    const hit = polys.find((p) => p.rings.some((r) => pip(c[0], c[1], r)));
+    if (!hit) continue;
+    const a = hit.a;
+    b.ar = a.name;
+    if (b.n || (a.maxA && A > a.maxA)) continue;
+    const seed = Math.round(c[0] * 7 + c[1] * 13);
+    if (!b._own) { b.wc = pick(a.wcs, seed); if (a.rcs) b.rc = pick(a.rcs, seed + 5); }
+    if (a.s && !b._rs && !(b.b > 0)) {
+      const big = a.big && A > a.big.minA ? a.big : null;
+      const e = big?.e ?? a.e;
+      if (e != null) { const rh = a.s === 'flat' ? 0 : Math.min(6, Math.sqrt(A) * 0.25 * Math.tan(((a.pitch || 30) * Math.PI) / 180)); b.e = e; b.t = r1(e + rh); }
+      b.s = a.s === 'flat' ? undefined : a.s;
+    }
+    if (a.wt != null && !(b.wt === 2)) b.wt = a.wt === 1 ? undefined : a.wt;
+    if (a.det) { b.dt = 1; if (a.trim) b.tc = a.trim; }
+    count[a.name] = (count[a.name] || 0) + 1;
+  }
+  for (const b of out.buildings) { delete b._own; delete b._rs; }
+  // Största hallen på Volvo får skylt, högsta huset på NUS helikopterplatta och skylt
+  const inArea = (n) => out.buildings.filter((b) => b.ar === n);
+  const volvo = inArea('Volvo').sort((p, q) => Math.abs(area(q.r)) - Math.abs(area(p.r)))[0];
+  if (volvo) volvo.sg = { t: 'VOLVO', d: 'north', bg: '#1f3f75', fg: '#ffffff' };
+  const nus = inArea('NUS').sort((p, q) => q.t - p.t)[0];
+  if (nus) { nus.hp = 1; nus.s = undefined; nus.sg = { t: 'NUS', d: 'west', bg: '#1d5c8c', fg: '#ffffff' }; }
+  for (const b of out.buildings) delete b.ar;
+  console.log('Områdesstilar', JSON.stringify(count));
+}
+
 // ---------- Träd ----------
 // Typ: 0 gran/tall, 1 björk, 2 lövträd, 3 poppel
 const occupied = new Map(); // rutnät för avståndskontroll
@@ -558,6 +601,7 @@ console.log(`Träd ${out.trees.length / 4}: karterade ${mapped}, alléer ${rows}
 out.terrain = await buildTerrain({ ORIGIN, LIM, pip, cacheDir: new URL('./.cache/dem/', import.meta.url),
   water: out.water.map((w) => ({ r: open(w.r), holes: (w.holes || []).map(open), A: Math.abs(area(open(w.r))) })) });
 const groundAt = sampler(out.terrain);
+out.ortho = await buildOrtho({ ORIGIN, terrain: out.terrain, cacheDir: new URL('./.cache/s2/', import.meta.url), outFile: new URL('../data/ground.jpg', import.meta.url) });
 // Små vattenytor (bassänger, dammar) ligger på markens nivå, inte älvens
 for (const w of out.water) {
   const A = Math.abs(area(open(w.r)));
@@ -566,19 +610,87 @@ for (const w of out.water) {
   for (const p of r) lo = Math.min(lo, groundAt(p[0], p[1]));
   if (lo > 1) w.y = Math.round((lo - 0.3) * 10) / 10;
 }
-// Husen ställs på marken: lägsta markhöjd under fotavtrycket
+// Husen ställs på marken: medelhöjden i fotavtrycket (golvnivå, b.g) och lägsta
+// punkten (b.gm, dit sockeln går ned i sluttningar). Höjderna lagras relativt marken;
+// klienten lägger på b.g så att gammal kod + ny data aldrig ger svävande hus.
 for (const b of out.buildings) {
-  // Lägsta mark i fotavtrycket + 12 m marginal, så att delar av samma hus hamnar lika
-  const bx = bboxOf(b.r); let lo = Infinity;
-  for (let x = bx.x0 - 12; x <= bx.x1 + 12; x += 8) for (let z = bx.z0 - 12; z <= bx.z1 + 12; z += 8) lo = Math.min(lo, groundAt(x, z));
-  const g = Math.max(0, Math.round((lo - 0.2) * 10) / 10);
-  b.b = r1((b.b || 0) + g); b.e = r1(b.e + g); b.t = r1(b.t + g); if (g) b.g = g;
+  const pts = b.r.slice();
+  const bx = bboxOf(b.r);
+  for (let x = bx.x0 + 4; x < bx.x1; x += 8) for (let z = bx.z0 + 4; z < bx.z1; z += 8) if (pip(x, z, b.r)) pts.push([x, z]);
+  let lo = Infinity, sum = 0;
+  for (const p of pts) { const h = Math.max(0, groundAt(p[0], p[1])); lo = Math.min(lo, h); sum += h; }
+  const avg = sum / pts.length;
+  if (avg > 0.05) b.g = r1(avg);
+  if (avg - lo > 0.15) b.gm = r1(lo);
 }
 const pieces = (arr) => arr.flatMap(splitPoly);
 const nG = out.green.length, nP = out.paved.length;
 out.green = pieces(out.green);
 out.paved = pieces(out.paved);
 console.log(`Ytor uppdelade för terräng: grönt ${nG} → ${out.green.length}, torg/parkering ${nP} → ${out.paved.length}`);
+
+// ---------- Väderkvarnar och Volvos lastbilshytter ----------
+out.mills = data.elements.filter((e) => e.type === 'node' && e.tags?.man_made === 'windmill').flatMap((e) => proj(e));
+{
+  // Färdiga hytter i rader på fria ytor intill Volvos största hall
+  const el = data.elements.find((e) => e.type === 'way' && e.id === 24288602);
+  out.cabs = [];
+  if (el) {
+    const r = ringsOf(el)[0];
+    const halls = out.buildings.filter((b) => { const c = centroid(b.r); return pip(c[0], c[1], r); }).sort((p, q) => Math.abs(area(q.r)) - Math.abs(area(p.r)));
+    if (halls.length) {
+      const [hx, hz] = centroid(halls[0].r), box = obb(halls[0].r), ang = Math.atan2(box.ux, box.uz);
+      const cand = [];
+      for (let u = -260; u <= 260; u += 3.4) for (let v = -200; v <= 200; v += 7) {
+        const x = hx + box.ux * u - box.uz * v, z = hz + box.uz * u + box.ux * v;
+        if (pip(x, z, r) && !blocked(x, z)) cand.push([x, z, Math.hypot(u, v)]);
+      }
+      cand.sort((a, b) => a[2] - b[2]);
+      for (const [x, z] of cand.slice(0, 180)) out.cabs.push(r1(x), r1(z), Math.round(ang * 100), Math.floor(hash(Math.round(x * 31 + z * 17)) * 6));
+    }
+  }
+  console.log(`Väderkvarnar ${out.mills.length / 2}, lastbilshytter ${out.cabs.length / 4}`);
+}
+
+// ---------- Konstverk (offentlig konst ur OSM) och konstrundans ordning ----------
+{
+  const MAT = { bronze: 'brons', 'stainless steel': 'rostfritt stål', steel: 'stål', granite: 'granit', glass: 'glas', wood: 'trä', rock: 'sten', stone: 'sten',
+    concrete: 'betong', aluminium: 'aluminium', copper: 'koppar', iron: 'järn', 'granite, copper': 'granit och koppar', 'concrete;steel': 'betong och stål', Polyester_composit: 'polyesterkomposit', plastic: 'plast' };
+  const TYPE = { sculpture: 'skulptur', statue: 'staty', mural: 'väggmålning', relief: 'relief', mosaic: 'mosaik', tilework: 'kakelverk', installation: 'installation', stone: 'sten', bus_stop: 'busshållplats (konstverk)', bust: 'byst', memorial: 'minnesmärke', monument: 'monument' };
+  const art = [];
+  for (const e of data.elements) {
+    const t = e.tags || {};
+    if (!(t.tourism === 'artwork' || /memorial|monument/.test(t.historic || '')) || !t.name || t.artwork_type === 'graffiti' || t.artwork_type === 'land_art') continue;
+    const p = e.type === 'node' ? proj(e) : e.geometry ? centroid(e.geometry.map(proj)) : null;
+    if (!p || p[0] < LIM.x0 + 20 || p[0] > LIM.x1 - 20 || p[1] < LIM.z0 + 20 || p[1] > LIM.z1 - 20) continue;
+    const year = t.start_date || t.year_of_construction || t.year || '';
+    const type = t.memorial === 'bust' ? 'bust' : t.artwork_type || (t.historic ? t.historic : 'sculpture');
+    const d = (t['description:sv'] || t.description || (t.historic && t.inscription ? 'Inskription: ' + t.inscription.replace(/\s*\n\s*/g, ' · ') : '') || '').slice(0, 260);
+    art.push({ x: r1(p[0]), z: r1(p[1]), n: t.name, a: t.artist_name || '', y: String(year).slice(0, 4), m: MAT[t.material] || t.material || '',
+      t: TYPE[type] || type, k: type, h: num(t.height) || undefined, alt: t.alt_name || undefined, d: d || undefined });
+  }
+  // Konstrundan: närmaste granne från Rådhustorget
+  const left = art.slice(), tour = [];
+  let cur = [0, 0];
+  while (left.length) {
+    let bi = 0, bd = Infinity;
+    left.forEach((a, i) => { const dd = Math.hypot(a.x - cur[0], a.z - cur[1]); if (dd < bd) { bd = dd; bi = i; } });
+    const a = left.splice(bi, 1)[0]; tour.push(a); cur = [a.x, a.z];
+  }
+  // 2-opt: vänd delsträckor som korsar varandra (kortare runda)
+  const D = (p, q) => Math.hypot(p.x - q.x, p.z - q.z);
+  for (let pass = 0, better = true; better && pass < 50; pass++) {
+    better = false;
+    for (let i = 0; i < tour.length - 2; i++) for (let j = i + 2; j < tour.length - 1; j++) {
+      if (D(tour[i], tour[j]) + D(tour[i + 1], tour[j + 1]) < D(tour[i], tour[i + 1]) + D(tour[j], tour[j + 1]) - 0.1) {
+        const seg = tour.slice(i + 1, j + 1).reverse(); tour.splice(i + 1, seg.length, ...seg); better = true;
+      }
+    }
+  }
+  out.art = tour;
+  let L = 0; for (let i = 1; i < tour.length; i++) L += Math.hypot(tour[i].x - tour[i - 1].x, tour[i].z - tour[i - 1].z);
+  console.log(`Konstverk ${tour.length}, konstrunda ${(L / 1000).toFixed(1)} km`);
+}
 
 // ---------- Gatlyktor och bilar i centrum ----------
 function inBuildingOrWater(x, z) {

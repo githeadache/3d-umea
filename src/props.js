@@ -71,3 +71,45 @@ export function buildCars(flat) {
   }
   return { meshes: [mesh], count: n, tris: n * triCount(geo) };
 }
+
+// Volvos lastbilshytter (färdiga, utan chassi) på uppställningsytor
+const CAB_COLORS = ['#f2f2ee', '#1f3f75', '#9e1b1b', '#e0b21c', '#222426', '#8a9096'];
+export function buildCabs(flat = []) {
+  const n = flat.length / 4;
+  if (!n) return { meshes: [], count: 0, tris: 0 };
+  const geo = merge([
+    paint(new THREE.BoxGeometry(2.45, 2.6, 2.2).translate(0, 1.7, 0), '#ffffff'),
+    paint(new THREE.BoxGeometry(2.3, 1.0, 0.06).translate(0, 2.25, -1.12), '#1e252b'), // vindruta
+    paint(new THREE.BoxGeometry(2.0, 0.5, 0.05).translate(0, 0.85, -1.12), '#2a2d30'), // grill
+    paint(new THREE.BoxGeometry(2.6, 0.35, 2.6).translate(0, 0.2, 0), '#5b4a3a'), // lastpall
+  ]);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), n);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    q.setFromAxisAngle(up, flat[i * 4 + 2] / 100);
+    m.compose(p.set(flat[i * 4], gy(flat[i * 4], flat[i * 4 + 1]), flat[i * 4 + 1]), q, one);
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, c.set(CAB_COLORS[flat[i * 4 + 3] % CAB_COLORS.length]));
+  }
+  return { meshes: [mesh], count: n, tris: n * triCount(geo) };
+}
+
+// Väderkvarn (stolpkvarn som på Gammlia): timrat hus på bock, vingar som snurrar
+export function buildMills(flat = []) {
+  const meshes = [], rotors = [];
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const body = merge([
+    paint(new THREE.CylinderGeometry(1.6, 2.4, 2.2, 8).translate(0, 1.1, 0), '#6f6a62'), // stenfot
+    paint(new THREE.CylinderGeometry(0.35, 0.45, 2.4, 6).translate(0, 3.3, 0), '#4b3a2c'), // stolpe
+    paint(new THREE.BoxGeometry(3.6, 4.2, 4.4).translate(0, 6.6, 0), '#7a2f24'), // kvarnhus
+    paint(new THREE.CylinderGeometry(0.01, 3.3, 2.0, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 1.2).translate(0, 9.7, 0), '#4b3a2c'), // tak
+    paint(new THREE.BoxGeometry(0.4, 4.6, 0.2).rotateX(-0.5).translate(0, 3.2, 3.2), '#4b3a2c'), // trappa/stjärt
+  ]);
+  const sail = merge([0, 1, 2, 3].map((k) => paint(new THREE.BoxGeometry(1.5, 6.8, 0.08).translate(0.45, 3.7, 0).rotateZ((k * Math.PI) / 2), '#d9cfb8')));
+  for (let i = 0; i < flat.length; i += 2) {
+    const x = flat[i], z = flat[i + 1], y = gy(x, z);
+    const b = new THREE.Mesh(body, mat); b.position.set(x, y, z); meshes.push(b);
+    const r = new THREE.Mesh(sail, mat); r.position.set(x, y + 7.2, z - 2.35); meshes.push(r); rotors.push(r);
+  }
+  return { meshes, rotors, update: (t) => rotors.forEach((r) => (r.rotation.z = -t * 0.6)), count: rotors.length, tris: 0 };
+}

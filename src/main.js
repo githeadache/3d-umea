@@ -3,6 +3,8 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { loadCity } from './city.js';
 import { groundAt } from './terrain.js';
 import { Autopilot } from './autopilot.js';
+import { ArtTour } from './art.js';
+let tour = null;
 const autopilot = new Autopilot();
 const gy = (x, z) => Math.max(0, groundAt(x, z));
 import { Drone, createDroneModel } from './drone.js';
@@ -89,10 +91,13 @@ const chaseYaw = { v: SPAWN.yaw };
 let city = null;
 const statusEl = document.getElementById('status');
 
-loadCity(renderer, new URL('../data/umea.json', import.meta.url)).then((c) => {
+// Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
+const DATA_VERSION = '?v=7';
+loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
   course.setGround(gy);
+  tour = new ArtTour(c.art, c.grid);
   statusEl.textContent = `Umeå laddat – ${c.stats.buildings} byggnader, ${c.stats.trees} träd`;
   console.log("city stats", JSON.stringify(c.stats));
   setTimeout(() => statusEl.remove(), 2500);
@@ -212,11 +217,11 @@ function drawHud() {
   const msg = course.message;
   g.font = msg ? '700 28px system-ui, sans-serif' : '500 22px system-ui, sans-serif';
   g.fillStyle = msg ? '#ffd27a' : '#e9f2f8';
-  g.fillText(msg ? msg.text : autopilot.on ? 'AUTOPILOT · åtta över centrum och Universitetet' : course.status(), 26, 188, 460);
+  g.fillText(msg ? msg.text : tour?.on ? tour.hudText() : autopilot.on ? 'AUTOPILOT · åtta över centrum och Universitetet' : course.status(), 26, 188, 460);
   hudTex.needsUpdate = true;
 }
 
-window.__sim = { drone, course, autopilot, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
+window.__sim = { drone, course, autopilot, get tour() { return tour; }, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((time) => {
@@ -236,13 +241,26 @@ renderer.setAnimationLoop((time) => {
   input.aim = lookPitch;
   crosshair.style.display = !renderer.xr.isPresenting && camMode === 'fpv' ? 'block' : 'none';
 
+  // Konstrundan: K startar/avslutar, N/B nästa/förra verk
+  if (tour && input.pressed.has('art')) {
+    if (tour.on) { tour.stop(); course.message = { text: 'Konstrundan avslutad', ttl: 2 }; }
+    else { if (course.active) course.setActive(false); closeHelp(); tour.start(drone.pos); course.message = { text: 'Konstrundan – luta dig tillbaka', ttl: 3 }; }
+    hudTimer = 0;
+  }
+  if (tour?.on && input.pressed.has('next')) { tour.next(1); hudTimer = 0; }
+  if (tour?.on && input.pressed.has('prev')) { tour.next(-1); hudTimer = 0; }
   // Autopilot när ingen styr på 10 s (inte under ringbanan)
   const f = inp.free;
-  const active = input.pressed.size > 0 || (input.look && (input.look.dx || input.look.dy)) ||
+  const menuKeys = ['art', 'next', 'prev'];
+  const active = [...input.pressed].some((k) => !menuKeys.includes(k)) || (input.look && (input.look.dx || input.look.dy)) ||
     Math.abs(inp.throttle) + Math.abs(inp.yaw) + Math.abs(inp.pitch) + Math.abs(inp.roll) > 0.05 ||
     (f && (f.fwd || f.strafe || f.up));
-  const auto = city && autopilot.tick(dt, active, course.active);
-  if (auto) {
+  if (tour?.on && active) { tour.stop(); course.message = { text: 'Konstrundan pausad – K för att fortsätta', ttl: 3 }; hudTimer = 0; }
+  const auto = city && autopilot.tick(dt, active, course.active || tour?.on);
+  if (tour?.on) {
+    const want = tour.fly(dt, drone);
+    lookPitch += (THREE.MathUtils.clamp(want, -1.2, 0.6) - lookPitch) * Math.min(1, dt * 2);
+  } else if (auto) {
     autopilot.fly(dt, drone, gy);
     if (Math.abs(lookPitch) > 0.01) lookPitch *= 1 - Math.min(1, dt * 1.5);
   } else if (city) {

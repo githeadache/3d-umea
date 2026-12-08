@@ -36,6 +36,8 @@ export class TouchControls {
     btn('Kamera', () => this.input._queued.add('camera'));
     btn('Sport', (b) => { this.sport = !this.sport; b.classList.toggle('on', this.sport); });
     btn('Bana', () => this.input._queued.add('course'));
+    btn('Konst', () => this.input._queued.add('art'));
+    btn('Nästa', () => this.input._queued.add('next'));
     btn('Återställ', () => this.input._queued.add('reset'));
     document.body.appendChild(bar);
 

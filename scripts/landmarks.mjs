@@ -100,8 +100,36 @@ export const LANDMARKS = [
   { match: 'w612069164', s: 'gabled', pitch: 12, e: 8, wc: '#b5bcc0', rc: '#6b7074', wt: 0 },
   { match: 'w612069163', s: 'flat', e: 11, wc: '#9aa3a8', wt: 0 },
 
+  // Universitetet: ledningshuset med skylt, nyare glashus
+  { match: 'Universitetsledningshuset', s: 'flat', e: 13, wc: '#7d3a2c', det: 1, trim: '#e8e2d2', sign: { t: 'UMEÅ UNIVERSITET', d: 'west', bg: '#1e3a5f', fg: '#ffffff' }, flags: { n: 3, d: 'west' } },
+  { match: 'Aurora', s: 'flat', wc: '#b9c7cf', wt: 2 },
+  { match: 'MIT-huset', s: 'flat', wc: '#9b4a36', det: 1, trim: '#e8e2d2' },
+  { match: 'Lindellhallen', s: 'flat', wc: '#a65a40', det: 1 },
+  { match: 'Förvaltningshuset', s: 'flat', wc: '#8c3f2f', det: 1 },
+  { match: 'Polisutbildningshuset', s: 'gabled', pitch: 20, wc: '#c9c3b5', rc: '#3e4247', det: 1 },
+
+  // Västerbottens museum på Gammlia (rött tegel) och väderkvarnen (egen modell)
+  { match: 'w123973040', s: 'hipped', pitch: 28, e: 11, wc: '#8e3b2c', rc: '#3e4247', det: 1, trim: '#efe9d8', sign: { t: 'VÄSTERBOTTENS MUSEUM', d: 'west', bg: '#3b2a22', fg: '#f2e6c8' } },
+  { match: 'Rundlogen', s: 'pyramidal', pitch: 40, wc: '#6b4a35', rc: '#4b3a2c', wt: 0 },
+
   // Gammlia och äldre gårdar
   { match: 'Sävargården', s: 'hipped', pitch: 32, wc: '#e2cf8a', rc: '#3a3a3c', wt: 3 },
   { match: 'Böle boställe', s: 'gabled', pitch: 35, wc: '#8f2e23', rc: '#3a3a3c', wt: 3 },
   { match: 'Hotell Björken', s: 'gabled', pitch: 30, wc: '#ece2c8', rc: '#3a3a3c' },
+];
+
+// Områden där alla hus utan egna färgtaggar får en gemensam stil.
+// area: OSM-id för områdets polygon. Fält som LANDMARKS, plus wcs/rcs (paletter),
+// maxA (bara hus upp till denna yta), big = { minA, ...fält } för stora hallar.
+export const AREAS = [
+  // Gammlia friluftsmuseum: gamla timmerhus, faluröda och gråbruna, branta sadeltak
+  { area: 'r6769139', name: 'Gammlia', maxA: 700, s: 'gabled', pitch: 42, e: 3.4, wt: 3,
+    wcs: ['#7a2f24', '#6b4a35', '#5d4636', '#8a3a2a', '#7a2f24'], rcs: ['#4b3a2c', '#56663a', '#3e3a36', '#5f4b36'] },
+  // Volvo Lastvagnar (hyttfabriken): ljusgrå plåthallar med blått band
+  { area: 'w24288602', name: 'Volvo', s: 'flat', e: 9, wt: 0, det: 1, trim: '#1f3f75', wcs: ['#c9d0d6', '#bec6cd', '#d3d7da'], rcs: ['#7d848a'],
+    big: { minA: 6000, e: 14 } },
+  // Norrlands universitetssjukhus: gulaktig betong/tegel, mörka tak
+  { area: 'w202665362', name: 'NUS', det: 1, trim: '#efe9d8', wcs: ['#d9c48f', '#d4bf8a', '#c9b98f', '#e0cfa0'], rcs: ['#4a4d52'] },
+  // Umeå universitet: rött och brunt tegel, kopparfärgade detaljer
+  { area: 'w96455906', name: 'Universitetet', det: 1, trim: '#e8e2d2', wcs: ['#9b4a36', '#8c3f2f', '#a65a40', '#7d3a2c', '#b0644a'], rcs: ['#3e4247', '#4a4d52'] },
 ];

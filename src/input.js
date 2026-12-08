@@ -24,6 +24,9 @@ export class Input {
       if (!e.repeat && e.code === 'KeyC') this._queued.add('camera');
       if (!e.repeat && e.code === 'KeyR') this._queued.add('reset');
       if (!e.repeat && e.code === 'KeyT') this._queued.add('course');
+      if (!e.repeat && e.code === 'KeyK') this._queued.add('art');
+      if (!e.repeat && e.code === 'KeyN') this._queued.add('next');
+      if (!e.repeat && e.code === 'KeyB') this._queued.add('prev');
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -88,6 +91,8 @@ export class Input {
           s.sport ||= trigger;
           this._edge('camera', gp.buttons[4]?.pressed, now); // A
           this._edge('reset', gp.buttons[5]?.pressed, now); // B
+          this._edge('art', gp.buttons[3]?.pressed, now); // höger spak-klick: konstrundan
+          this._edge('next', gp.buttons[1]?.pressed, now); // grepp: nästa verk
         }
         if (gp.hapticActuators?.length) this.haptics.push(gp.hapticActuators[0]);
       }
@@ -105,6 +110,8 @@ export class Input {
         this._edge('camera', gp.buttons[3]?.pressed, now); // Y/△
         this._edge('reset', gp.buttons[8]?.pressed, now); // Back/Share
         this._edge('course', gp.buttons[2]?.pressed, now); // X/□
+        this._edge('art', gp.buttons[1]?.pressed, now); // B/○: konstrundan
+        this._edge('next', gp.buttons[5]?.pressed, now); // RB: nästa verk
         if (gp.vibrationActuator) this.haptics.push(gp.vibrationActuator);
       }
     }
