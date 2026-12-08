@@ -26,6 +26,17 @@ const scene = new THREE.Scene();
 const SKY = new THREE.Color('#b9d3e6');
 scene.background = SKY;
 scene.fog = new THREE.Fog(SKY, 400, 2600);
+// Siktavstånd: bara stadsrutor inom avståndet ritas, dimman slutar där.
+// V växlar; ?sikt=800 i adressen väljer. VR och mobil börjar kortare.
+const VIEW_STEPS = [600, 900, 1300, 2000, 3000];
+const viewParam = +new URLSearchParams(location.search).get('sikt');
+let viewDist = viewParam || (matchMedia('(pointer: coarse)').matches ? 900 : 2000);
+let viewChosen = !!viewParam;
+function applyView() {
+  scene.fog.near = Math.min(400, viewDist * 0.35);
+  scene.fog.far = viewDist;
+}
+applyView();
 
 scene.add(new THREE.HemisphereLight('#dfeeff', '#6b6a55', 1.6));
 const sun = new THREE.DirectionalLight('#fff4e0', 2.2);
@@ -92,7 +103,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=11';
+const DATA_VERSION = '?v=12';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -147,7 +158,7 @@ addEventListener('keydown', closeHelp, { once: true });
 renderer.domElement.addEventListener('pointerdown', closeHelp, { once: true });
 addEventListener('pointerdown', startAudio);
 addEventListener('keydown', startAudio);
-renderer.xr.addEventListener('sessionstart', () => { startAudio(); audio?.ctx.resume(); });
+renderer.xr.addEventListener('sessionstart', () => { startAudio(); audio?.ctx.resume(); if (!viewChosen) { viewDist = 900; applyView(); } });
 
 function updateCamera(dt) {
   const inVR = renderer.xr.isPresenting;
@@ -182,6 +193,7 @@ function updateCamera(dt) {
     if (!inVR) camera.rotation.set(-a + 0.1, 0, 0);
   }
   skyDome.position.copy(rig.position);
+  city?.setView(rig.position, viewDist + 100);
 }
 
 const _tmp = new THREE.Vector3();
@@ -224,6 +236,7 @@ function drawHud() {
   hudTex.needsUpdate = true;
 }
 
+window.__renderer = renderer; window.__scene = scene;
 window.__sim = { drone, course, autopilot, get tour() { return tour; }, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
 
 const timer = new THREE.Timer();
@@ -232,6 +245,11 @@ renderer.setAnimationLoop((time) => {
   const dt = Math.min(timer.getDelta(), 0.05);
   hud.position.y = renderer.xr.isPresenting ? -0.42 : -0.6;
   const inp = input.poll();
+  if (input.pressed.has('view')) {
+    const i = VIEW_STEPS.findIndex((v) => v >= viewDist);
+    viewDist = VIEW_STEPS[(i + 1) % VIEW_STEPS.length]; viewChosen = true; applyView();
+    course.message = { text: `Sikt ${viewDist} m`, ttl: 2 }; hudTimer = 0;
+  }
   if (input.pressed.has('camera')) camMode = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
   if (input.pressed.has('reset')) resetDrone();
   if (input.pressed.has('course')) { course.setActive(!course.active); hudTimer = 0; }

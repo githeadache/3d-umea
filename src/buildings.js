@@ -101,8 +101,11 @@ class Buf {
   }
 }
 
+// Ett gemensamt material för alla rutor (staden byggs i rutor för siktavståndet)
+let _wallMat = null, _roofMat = null;
 function wallMaterial() {
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  if (_wallMat) return _wallMat;
+  const m = (_wallMat = new THREE.MeshLambertMaterial({ vertexColors: true }));
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nvarying vec2 vWallUv;\nvarying float vWin;')
@@ -404,7 +407,8 @@ const UNIT = lin('#8e9196'), UNIT2 = lin('#a7aaae'), BRICK = lin('#8e4231'), SOO
 export function buildBuildings(list) {
   const walls = new Buf(), roofs = new Buf();
   const colliders = [], extras = [];
-  list.forEach((b, i) => {
+  list.forEach((b, idx) => {
+    const i = b.__i ?? idx; // stabilt frö oavsett vilken ruta huset hamnar i
     // Golvet ligger en sockel ovanför markens medelhöjd (b.g): ~0,65 m på bostäder och
     // kontor, lägre på butiker (gatuplan), glashus och bodar. Sockeln går ned till
     // lägsta marken i sluttningar.
@@ -475,7 +479,7 @@ export function buildBuildings(list) {
     colliders.push({ ring, base, eave, top, planes, minX: x0, maxX: x1, minZ: z0, maxZ: z1, name: b.n });
   });
   const wallMesh = new THREE.Mesh(walls.geometry(true), wallMaterial());
-  const roofMesh = new THREE.Mesh(roofs.geometry(false), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const roofMesh = new THREE.Mesh(roofs.geometry(false), (_roofMat ||= new THREE.MeshLambertMaterial({ vertexColors: true })));
   floorBase = 0;
   return { meshes: [wallMesh, roofMesh, ...buildExtras(extras)], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };
 }

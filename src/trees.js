@@ -59,12 +59,13 @@ function models() {
   return [conifer, birch, broad, poplar];
 }
 
+let _mat = null, _geos = null;
 export function buildTrees(flat) {
   const n = flat.length / 4;
   const counts = [0, 0, 0, 0];
   for (let i = 0; i < n; i++) counts[flat[i * 4 + 2]]++;
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const geos = models();
+  const mat = (_mat ||= new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const geos = (_geos ||= models());
   const meshes = geos.map((g, t) => (counts[t] ? new THREE.InstancedMesh(g, mat, counts[t]) : null));
   const used = [0, 0, 0, 0];
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);

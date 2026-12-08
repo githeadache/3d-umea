@@ -299,15 +299,64 @@ export async function loadCity(renderer, url, version = '') {
 
   for (const m of buildLines(data)) group.add(m);
 
-  const { meshes, colliders, tris } = buildBuildings(data.buildings);
-  for (const m of meshes) group.add(m);
-
-  const trees = buildTrees(data.trees || []);
-  for (const m of trees.meshes) group.add(m);
-
-  const lamps = buildLamps(data.lamps || []);
-  const cars = buildCars(data.cars || []);
-  for (const m of [...lamps.meshes, ...cars.meshes]) group.add(m);
+  // Hus, träd, lyktor och bilar byggs i rutor om TILE × TILE m. Rutor bortom
+  // siktavståndet ritas inte alls (setView), och dimman döljer kanten.
+  const TILE = 800, TILE_FLAT = 1600, tiles = new Map();
+  const tileAt = (x, z, size = TILE) => {
+    const gx = Math.floor(x / size), gz = Math.floor(z / size), k = size + ':' + gx + ',' + gz;
+    let t = tiles.get(k);
+    if (!t) { t = { group: new THREE.Group(), x0: gx * size, z0: gz * size, size, b: [], trees: [], lamps: [], cars: [] }; tiles.set(k, t); group.add(t.group); }
+    return t;
+  };
+  data.buildings.forEach((b, i) => { b.__i = i; tileAt(b.r[0][0], b.r[0][1]).b.push(b); });
+  const split = (flat, stride, key) => { for (let i = 0; i < flat.length; i += stride) tileAt(flat[i], flat[i + 1])[key].push(...flat.slice(i, i + stride)); };
+  split(data.trees || [], 4, 'trees');
+  split(data.lamps || [], 3, 'lamps');
+  split(data.cars || [], 4, 'cars');
+  const colliders = [];
+  let tris = 0;
+  const trees = { count: 0, tris: 0 }, lamps = { count: 0, tris: 0 }, cars = { count: 0, tris: 0 };
+  for (const t of tiles.values()) {
+    const bb = buildBuildings(t.b);
+    for (const m of bb.meshes) t.group.add(m);
+    colliders.push(...bb.colliders); tris += bb.tris;
+    for (const [res, acc] of [[buildTrees(t.trees), trees], [buildLamps(t.lamps), lamps], [buildCars(t.cars), cars]]) {
+      for (const m of res.meshes) t.group.add(m);
+      acc.count += res.count; acc.tris += res.tris;
+    }
+    delete t.b; delete t.trees; delete t.lamps; delete t.cars;
+  }
+  // Stora marklager (vägar, torg, gräs) delas också upp i rutorna; terrängen själv
+  // ligger kvar hel så att horisonten aldrig blir tom.
+  for (const m of group.children.slice()) {
+    if (!m.isMesh || m.isInstancedMesh || m.material.map) continue;
+    const g0 = m.geometry, g = g0.index ? g0.toNonIndexed() : g0, P = g.attributes.position;
+    if (P.count / 3 < 8000) continue;
+    const byTile = new Map();
+    for (let t = 0; t < P.count / 3; t++) {
+      const cx = (P.getX(t * 3) + P.getX(t * 3 + 1) + P.getX(t * 3 + 2)) / 3, cz = (P.getZ(t * 3) + P.getZ(t * 3 + 1) + P.getZ(t * 3 + 2)) / 3;
+      const tile = tileAt(cx, cz, TILE_FLAT);
+      let list = byTile.get(tile); if (!list) byTile.set(tile, (list = [])); list.push(t);
+    }
+    for (const [tile, list] of byTile) {
+      const ng = new THREE.BufferGeometry();
+      for (const [name, attr] of Object.entries(g.attributes)) {
+        const n = attr.itemSize, src = attr.array, dst = new src.constructor(list.length * 3 * n);
+        list.forEach((t, k) => dst.set(src.subarray(t * 3 * n, t * 3 * n + 3 * n), k * 3 * n));
+        ng.setAttribute(name, new THREE.BufferAttribute(dst, n, attr.normalized));
+      }
+      const part = new THREE.Mesh(ng, m.material);
+      part.renderOrder = m.renderOrder;
+      tile.group.add(part);
+    }
+    group.remove(m); g0.dispose(); if (g !== g0) g.dispose();
+  }
+  const setView = (pos, dist) => {
+    for (const t of tiles.values()) {
+      const dx = Math.max(t.x0 - pos.x, 0, pos.x - t.x0 - t.size), dz = Math.max(t.z0 - pos.z, 0, pos.z - t.z0 - t.size);
+      t.group.visible = Math.hypot(dx, dz) < dist;
+    }
+  };
 
   const boats = buildBoats(data.boats || [], data.piers || []);
   for (const m of boats.meshes) group.add(m);
@@ -318,7 +367,7 @@ export async function loadCity(renderer, url, version = '') {
   const update = (t) => { boats.update(t); mills.update(t); };
 
   return {
-    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, art: data.art || [],
+    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setView, tiles: tiles.size, art: data.art || [],
     stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris) },
   };
 }

@@ -64,6 +64,14 @@ Marken är en satellitbild: Sentinel-2 cloudless 2016 av EOX (s2maps.eu), CC BY 
 Sentinel data 2016*. Upplösningen är ~10 m, så vägar, vatten, torg och idrottsplaner ritas skarpt ovanpå.
 Husen står på markens medelhöjd i sitt fotavtryck, med sockel ned till lägsta punkten i sluttningar.
 
+## Siktavstånd och prestanda
+
+Staden är uppdelad i rutor (800 m för hus, träd, lyktor och bilar, 1600 m för vägar och andra marklager).
+Bara rutor inom siktavståndet ritas och dimman slutar precis där. **V** (eller knappen *Sikt* på mobilen)
+växlar mellan 600, 900, 1300, 2000 och 3000 m; `?sikt=800` i adressen väljer direkt. I VR och på mobil
+börjar sikten på 900 m. Mätt över centrum: 900 m sikt ger ca 385 000 trianglar och 58 ritanrop,
+mot ca 1 miljon trianglar när hela staden ritas.
+
 ## Konstrundan (Art lovers flight)
 
 Tryck **K** (höger spak-klick i VR, B/○ på handkontroll, knappen *Konst* på mobilen). Drönaren flyger mellan
