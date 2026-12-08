@@ -322,7 +322,7 @@ const roadWidth = {
   service: 4, pedestrian: 5, footway: 2.5, cycleway: 2.5, path: 2, steps: 2, track: 3,
 };
 
-const out = { origin: ORIGIN, bounds: LIM, buildings: [], roads: [], water: [], green: [], rail: [], trees: [], paved: [], lamps: [], cars: [] };
+const out = { origin: ORIGIN, bounds: LIM, buildings: [], roads: [], water: [], green: [], rail: [], trees: [], paved: [], lamps: [], cars: [], boats: [], piers: [] };
 const outlines = [], parts = [], treeNodes = [], treeRows = [], parks = [], noTree = [];
 
 for (const el of data.elements) {
@@ -561,7 +561,7 @@ for (const rd of out.roads) {
     if (cars) while (nextCar < acc + L) {
       const t = nextCar - acc;
       if (nextCar < total - 12) for (const sd of [1, -1]) {
-        if (hash(sn++) > 0.35) continue;
+        if (hash(sn++) > 0.17) continue;
         const off = (rd.w / 2 - 1.1) * sd;
         const x = a[0] + dx * t + nx * off, z = a[1] + dz * t + nz * off;
         if (inCore(x, z) && !inBuildingOrWater(x, z)) out.cars.push(Math.round(x * 10) / 10, Math.round(z * 10) / 10, Math.round(ang * 100), Math.floor(hash(sn++) * CAR_COLORS));
@@ -585,11 +585,76 @@ for (const pk of out.paved) {
       const vv = v + dv;
       if (vv > box.hw - 2.6) continue;
       const x = cx + box.ux * u - box.uz * vv, z = cz + box.uz * u + box.ux * vv;
-      if (hash(sn++) > 0.55 || !inCore(x, z) || !pip(x, z, r) || inBuildingOrWater(x, z)) continue;
+      if (hash(sn++) > 0.27 || !inCore(x, z) || !pip(x, z, r) || inBuildingOrWater(x, z)) continue;
       out.cars.push(Math.round(x * 10) / 10, Math.round(z * 10) / 10, Math.round((ang + Math.PI / 2) * 100), Math.floor(hash(sn++) * CAR_COLORS));
     }
 }
 console.log(`Gatlyktor ${out.lamps.length / 3}, bilar ${out.cars.length / 4}, torg/parkeringar ${out.paved.length}`);
+
+// ---------- Båtar förtöjda längs älven ----------
+// Båtar längs stränderna i stadsdelen kring centrum, plus bryggor med båtar
+// på båda sidor. Typer: 0 motorbåt, 1 segelbåt, 2 större båt (ångbåt/husbåt).
+{
+  const river = out.water.reduce((a, b) => (Math.abs(area(b.r)) > Math.abs(area(a.r)) ? b : a));
+  const wet = (x, z) => pip(x, z, river.r) && !(river.holes || []).some((h) => pip(x, z, h));
+  const bridgeSegs = [];
+  for (const rd of out.roads) if (rd.b) for (let i = 1; i < rd.p.length; i++) bridgeSegs.push([rd.p[i - 1], rd.p[i]]);
+  for (const r of out.rail) if (r.b) for (let i = 1; i < r.p.length; i++) bridgeSegs.push([r.p[i - 1], r.p[i]]);
+  const nearBridge = (x, z, d) => bridgeSegs.some(([a, b]) => {
+    const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+    return Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) < d;
+  });
+  const placed = [];
+  const free = (x, z, d) => placed.every((p) => Math.hypot(p[0] - x, p[1] - z) > d);
+  const LEN = [6, 9.5, 15];
+  const addBoat = (x, z, ang, type) => {
+    placed.push([x, z]);
+    out.boats.push(r1(x), r1(z), Math.round(ang * 100), type, Math.floor(hash(sn++) * 8));
+  };
+  const ring = open(river.r);
+  let since = 0, sincePier = 60;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1) continue;
+    const dx = (b[0] - a[0]) / L, dz = (b[1] - a[1]) / L;
+    for (let t = 0; t < L; t += 4) {
+      since += 4; sincePier += 4;
+      const px = a[0] + dx * t, pz = a[1] + dz * t;
+      // Bara stadsnära stränder, inte vid bbox-kanten och inte vid broar
+      if (px < -850 || px > 900 || Math.abs(px - LIM.x0) < 30 || Math.abs(px - LIM.x1) < 30) continue;
+      let nx = -dz, nz = dx;
+      if (!wet(px + nx * 6, pz + nz * 6)) { nx = -nx; nz = -nz; }
+      if (!wet(px + nx * 6, pz + nz * 6) || nearBridge(px, pz, 30)) continue;
+      const along = Math.atan2(dx, dz);
+      // Brygga ut från stranden med båtar på båda sidor
+      if (sincePier > 260 && hash(sn++) < 0.2) {
+        const plen = 18 + Math.floor(hash(sn++) * 3) * 6;
+        const ex = px + nx * plen, ez = pz + nz * plen;
+        if (wet(ex, ez) && wet(px + nx * (plen + 6), pz + nz * (plen + 6)) && !nearBridge(ex, ez, 30)) {
+          const pang = Math.atan2(nx, nz);
+          out.piers.push(r1(px + nx * plen / 2), r1(pz + nz * plen / 2), Math.round(pang * 100), plen);
+          for (let d = 5; d < plen - 2; d += 4.2) for (const sd of [1, -1]) {
+            if (hash(sn++) > 0.5) continue;
+            const off = 3.2 * sd, x = px + nx * d + dx * off, z = pz + nz * d + dz * off;
+            if (wet(x, z) && free(x, z, 3)) addBoat(x, z, pang, hash(sn++) < 0.3 ? 1 : 0);
+          }
+          sincePier = 0; since = 0;
+          continue;
+        }
+      }
+      // Båt längs kajen
+      if (since > 14 && hash(sn++) < 0.07) {
+        const type = hash(sn++) < 0.12 ? 2 : hash(sn++) < 0.35 ? 1 : 0;
+        const off = type === 2 ? 4.5 : 3;
+        const x = px + nx * off, z = pz + nz * off;
+        if (wet(x, z) && free(x, z, LEN[type] * 0.75)) { addBoat(x, z, along, type); since = -LEN[type]; }
+      }
+    }
+  }
+  console.log(`Båtar ${out.boats.length / 5}, bryggor ${out.piers.length / 4}`);
+}
 
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });
 await writeFile(new URL('../data/umea.json', import.meta.url), JSON.stringify(out));

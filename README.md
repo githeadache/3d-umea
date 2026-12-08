@@ -24,9 +24,14 @@ Byggd med three.js + WebXR, stadsmodellen genereras från OpenStreetMap.
 
 ### Centrumkärnan
 
-Inom centrumfyrkanten kring Rådhustorget finns extra detaljer: ~580 gatlyktor, ~4 000 parkerade bilar längs
+Inom centrumfyrkanten kring Rådhustorget finns extra detaljer: ~580 gatlyktor, ~1 900 parkerade bilar längs
 gatorna och på parkeringsplatser, streckade mittlinjer, torg och gågator i sten, skyltfönster i
 bottenvåningarna, takbrädd och ventilationsaggregat på platta tak samt skorstenar på sadeltak.
+
+### Båtar
+
+~120 båtar ligger förtöjda längs stränderna kring centrum och vid ~20 träbryggor: motorbåtar, segelbåtar med mast
+och några större båtar med överbyggnad. De gungar lätt på vattnet.
 
 ### Flimmer
 
@@ -94,6 +99,7 @@ Data © OpenStreetMap-bidragsgivare, ODbL.
 - `src/buildings.js` – hus, takformer, fönster-shader, kollision
 - `src/trees.js` – instansierade träd
 - `src/props.js` – gatlyktor och bilar
+- `src/boats.js` – båtar och bryggor
 - `src/drone.js` – drönarmodell och flygfysik
 - `src/course.js` – ringbanan, tidtagning och rekord
 - `src/input.js` – Quest-kontroller, gamepad, tangentbord

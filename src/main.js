@@ -244,6 +244,7 @@ renderer.setAnimationLoop((time) => {
     if (impact > 0.15) input.rumble(Math.min(1, impact));
   }
   drone.applyToModel(model, dt);
+  city?.update?.(time / 1000);
   course.update(dt);
   updateCamera(dt);
   updateArrow();

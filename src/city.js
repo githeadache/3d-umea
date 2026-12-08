@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildBuildings, BuildingGrid } from './buildings.js';
 import { buildTrees } from './trees.js';
 import { buildLamps, buildCars } from './props.js';
+import { buildBoats } from './boats.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
 // varandra. Djupbufferten kan inte skilja dem på avstånd (z-fighting = flimmer),
@@ -250,8 +251,11 @@ export async function loadCity(renderer, url) {
   const cars = buildCars(data.cars || []);
   for (const m of [...lamps.meshes, ...cars.meshes]) group.add(m);
 
+  const boats = buildBoats(data.boats || [], data.piers || []);
+  for (const m of boats.meshes) group.add(m);
+
   return {
-    group, grid: new BuildingGrid(colliders), bounds: b,
-    stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris) },
+    group, grid: new BuildingGrid(colliders), bounds: b, update: boats.update,
+    stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris) },
   };
 }
