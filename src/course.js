@@ -52,6 +52,8 @@ export class Course {
     this.group.add(this.beacon);
 
     this.best = parseFloat(localStorage.getItem(BEST_KEY)) || null;
+    this.active = false; // fri flygning som standard
+    this.group.visible = false;
     this.reset();
   }
 
@@ -62,6 +64,13 @@ export class Course {
     this.finished = null;
     this.message = null;
     this._style();
+  }
+
+  setActive(on) {
+    this.active = on;
+    this.group.visible = on;
+    this.reset();
+    if (on) this.message = { text: 'Ringbanan på – flyg till den orange ringen', ttl: 3 };
   }
 
   get current() { return this.rings[this.index]; }
@@ -84,7 +93,7 @@ export class Course {
   // Kontrollerar om linjen prev→pos passerar genom aktuell ring.
   // Returnerar 'ring', 'finish' eller null.
   check(prev, pos) {
-    if (this.finished) return null;
+    if (!this.active || this.finished) return null;
     const r = this.current;
     const a = prev.clone().sub(r.center).dot(r.normal);
     const b = pos.clone().sub(r.center).dot(r.normal);
@@ -113,10 +122,11 @@ export class Course {
     if (this.running) this.time += dt;
     if (this.message && (this.message.ttl -= dt) <= 0) this.message = null;
     // Pulsera aktuell ring
-    if (!this.finished) this.current.mesh.scale.setScalar(1 + Math.sin(performance.now() / 180) * 0.04);
+    if (this.active && !this.finished) this.current.mesh.scale.setScalar(1 + Math.sin(performance.now() / 180) * 0.04);
   }
 
   status() {
+    if (!this.active) return 'Fri flygning  ·  T / vänster spak-klick = ringbanan';
     if (this.finished != null) return `Tid ${fmt(this.finished)}${this.best ? `  ·  bästa ${fmt(this.best)}` : ''}  ·  B/Y/R = ny runda`;
     const t = this.running ? fmt(this.time) : 'flyg genom första ringen';
     return `Ring ${this.index + 1}/${this.count}  ·  ${t}${this.best ? `  ·  bästa ${fmt(this.best)}` : ''}`;

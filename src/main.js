@@ -78,6 +78,7 @@ const course = new Course(scene);
 
 const CAM_MODES = ['fpv', 'chase'];
 let camMode = 'chase';
+let lookPitch = 0; // musens upp/ned-blick (radianer, + = uppåt)
 const chaseYaw = { v: SPAWN.yaw };
 
 let city = null;
@@ -97,6 +98,7 @@ loadCity(renderer, new URL('../data/umea.json', import.meta.url)).then((c) => {
 function resetDrone() {
   drone.reset(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN.yaw);
   chaseYaw.v = SPAWN.yaw;
+  lookPitch = 0;
   course.reset();
 }
 
@@ -127,7 +129,9 @@ function chime(final) {
     o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.7);
   });
 }
-addEventListener('keydown', () => document.getElementById('help')?.removeAttribute('open'), { once: true });
+const closeHelp = () => document.getElementById('help')?.removeAttribute('open');
+addEventListener('keydown', closeHelp, { once: true });
+renderer.domElement.addEventListener('pointerdown', closeHelp, { once: true });
 addEventListener('pointerdown', startAudio);
 addEventListener('keydown', startAudio);
 renderer.xr.addEventListener('sessionstart', () => { startAudio(); audio?.ctx.resume(); });
@@ -146,25 +150,27 @@ function updateCamera(dt) {
     rig.position.y += 0.15;
     rig.rotation.set(0, chaseYaw.v, 0);
     model.visible = false;
-    camera.rotation.x = inVR ? camera.rotation.x : -0.05;
+    if (!inVR) camera.rotation.set(lookPitch - 0.05, 0, 0);
   } else {
-    const back = 5.5, up = 1.8;
+    // Kameran kretsar runt drönaren när man tittar upp/ned med musen
+    const a = inVR ? 0.32 : THREE.MathUtils.clamp(0.32 - lookPitch, -0.35, 1.3);
+    const dist = 6;
     const target = new THREE.Vector3(
-      drone.pos.x + Math.sin(chaseYaw.v) * back,
-      drone.pos.y + up,
-      drone.pos.z + Math.cos(chaseYaw.v) * back,
+      drone.pos.x + Math.sin(chaseYaw.v) * Math.cos(a) * dist,
+      Math.max(drone.pos.y + Math.sin(a) * dist, 0.8),
+      drone.pos.z + Math.cos(chaseYaw.v) * Math.cos(a) * dist,
     );
     rig.position.lerp(target, 1 - Math.exp(-dt * 8));
     rig.rotation.set(0, chaseYaw.v, 0);
     model.visible = true;
-    if (!inVR) camera.rotation.x = -0.22;
+    if (!inVR) camera.rotation.set(-a + 0.1, 0, 0);
   }
   skyDome.position.copy(rig.position);
 }
 
 const _tmp = new THREE.Vector3();
 function updateArrow() {
-  arrow.visible = course.finished == null;
+  arrow.visible = course.active && course.finished == null;
   if (!arrow.visible) return;
   // Pilen sitter i riggen; räkna om ringens läge till riggens koordinater
   rig.updateMatrixWorld();
@@ -212,6 +218,13 @@ renderer.setAnimationLoop((time) => {
   const inp = input.poll();
   if (input.pressed.has('camera')) camMode = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
   if (input.pressed.has('reset')) resetDrone();
+  if (input.pressed.has('course')) { course.setActive(!course.active); hudTimer = 0; }
+  // Musen: sidled svänger drönaren, upp/ned tittar
+  if (input.look && !renderer.xr.isPresenting) {
+    drone.yaw -= input.look.dx * 0.0025;
+    chaseYaw.v -= input.look.dx * 0.0025;
+    lookPitch = THREE.MathUtils.clamp(lookPitch - input.look.dy * 0.0025, -1.3, 1.1);
+  }
 
   if (city) {
     // Fysiken i delsteg så att snabba flygningar inte går igenom väggar

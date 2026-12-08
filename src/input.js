@@ -21,9 +21,19 @@ export class Input {
       this.keys.add(e.code);
       if (!e.repeat && e.code === 'KeyC') this._queued.add('camera');
       if (!e.repeat && e.code === 'KeyR') this._queued.add('reset');
+      if (!e.repeat && e.code === 'KeyT') this._queued.add('course');
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
+
+    // Musen: klicka i bilden för att låsa pekaren (Esc släpper). Dra med
+    // nedtryckt musknapp fungerar också utan lås.
+    this.mouse = { dx: 0, dy: 0 };
+    const canvas = renderer.domElement;
+    canvas.addEventListener('click', () => { if (!renderer.xr.isPresenting) Promise.resolve(canvas.requestPointerLock?.()).catch(() => {}); });
+    addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement === canvas || e.buttons) { this.mouse.dx += e.movementX; this.mouse.dy += e.movementY; }
+    });
     addEventListener('blur', () => this.keys.clear());
   }
 
@@ -39,10 +49,13 @@ export class Input {
 
     // Tangentbord
     const k = this.keys;
-    s.throttle += (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
-    s.yaw += (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
-    s.pitch += (k.has('ArrowUp') ? 1 : 0) - (k.has('ArrowDown') ? 1 : 0);
-    s.roll += (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
+    // WASD flyger åt det håll du tittar, Space/E upp, Q ned, pilar ←→ svänger
+    s.pitch += (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    s.roll += (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+    s.throttle += (k.has('Space') || k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
+    s.yaw += (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
+    this.look = { dx: this.mouse.dx, dy: this.mouse.dy };
+    this.mouse.dx = this.mouse.dy = 0;
     s.sport ||= k.has('ShiftLeft') || k.has('ShiftRight');
     for (const q of this._queued) this.pressed.add(q);
     this._queued.clear();
@@ -61,6 +74,7 @@ export class Input {
           s.sport ||= trigger;
           this._edge('reset', gp.buttons[5]?.pressed, now); // Y
           this._edge('camera', gp.buttons[4]?.pressed, now); // X
+          this._edge('course', gp.buttons[3]?.pressed, now); // spak-klick
         } else if (src.handedness === 'right') {
           s.pitch += expo(-y);
           s.roll += expo(x);
@@ -83,6 +97,7 @@ export class Input {
         s.sport ||= gp.buttons[7]?.value > 0.5 || gp.buttons[6]?.value > 0.5;
         this._edge('camera', gp.buttons[3]?.pressed, now); // Y/△
         this._edge('reset', gp.buttons[8]?.pressed, now); // Back/Share
+        this._edge('course', gp.buttons[2]?.pressed, now); // X/□
         if (gp.vibrationActuator) this.haptics.push(gp.vibrationActuator);
       }
     }
