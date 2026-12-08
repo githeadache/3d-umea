@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { groundAt } from './terrain.js';
+const gy = (x, z) => Math.max(0, groundAt(x, z));
 
 // Gatlyktor och parkerade bilar i centrum (instansierade, få trianglar).
 
@@ -40,7 +42,7 @@ export function buildLamps(flat) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     q.setFromAxisAngle(up, (flat[i * 3 + 2] * Math.PI) / 180);
-    m.compose(p.set(flat[i * 3], 0, flat[i * 3 + 1]), q, one);
+    m.compose(p.set(flat[i * 3], gy(flat[i * 3], flat[i * 3 + 1]), flat[i * 3 + 1]), q, one);
     lampMesh.setMatrixAt(i, m);
     glowMesh.setMatrixAt(i, m);
   }
@@ -63,7 +65,7 @@ export function buildCars(flat) {
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     q.setFromAxisAngle(up, flat[i * 4 + 2] / 100);
-    m.compose(p.set(flat[i * 4], 0, flat[i * 4 + 1]), q, one);
+    m.compose(p.set(flat[i * 4], gy(flat[i * 4], flat[i * 4 + 1]), flat[i * 4 + 1]), q, one);
     mesh.setMatrixAt(i, m);
     mesh.setColorAt(i, c.set(CAR_COLORS[flat[i * 4 + 3] % CAR_COLORS.length]));
   }

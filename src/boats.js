@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // Förtöjda båtar på älven (motorbåt, segelbåt, större båt) och träbryggor.
-// data.boats = [x, z, vinkel*100, typ, färg, ...], data.piers = [x, z, vinkel*100, längd, ...]
+// data.boats = [x, z, vinkel*100, typ, färg, ...], data.piers = [{ r: däckets polygon }]
 // Båtarna gungar lätt; update(t) anropas varje bildruta.
 
 const WATER_Y = 0.07;
@@ -69,7 +69,32 @@ function models() {
     paint(new THREE.CylinderGeometry(0.45, 0.5, 1.8, 8, 1, true).translate(0, 5.6, 1.6), '#1a1a1a'), // skorsten
     paint(new THREE.CylinderGeometry(0.06, 0.06, 4, 4, 1, true).translate(0, 6.5, -1.8), '#d8dadc'),
   ]);
-  return [motor, sail, big];
+  // Sjöbris: gammal passagerarångare (1915), nu restaurangbåt
+  const L = 28;
+  const sjobris = merge([
+    hull(L, 5.6, 1.2, '#1c2a3a'),
+    paint(hullOnly(L - 0.2, 5.5, 1.3).translate(0, 1.2, 0), '#f4f2ec'),
+    box(5.2, 0.12, 22, 0, 2.55, 1.5, '#9c7c55'), // däck
+    box(4.4, 2.2, 15, 0, 3.7, 2.5, '#f4f2ec'), // salong
+    box(4.45, 0.9, 14.4, 0, 3.9, 2.5, '#26313a'), // fönsterband
+    box(4.8, 0.12, 16, 0, 4.86, 2.5, '#f4f2ec'), // soldäck
+    box(2.8, 1.6, 3.2, 0, 5.7, -3.6, '#f4f2ec'), // styrhytt
+    box(2.85, 0.6, 3.0, 0, 5.9, -3.6, '#26313a'),
+    paint(new THREE.CylinderGeometry(0.75, 0.8, 3.2, 10, 1, true).translate(0, 6.5, 0.6), '#1a1a1a'), // skorsten
+    paint(new THREE.CylinderGeometry(0.78, 0.78, 0.5, 10, 1, true).translate(0, 7.4, 0.6), '#c9a227'),
+    paint(new THREE.CylinderGeometry(0.06, 0.06, 7, 4, 1, true).translate(0, 7.5, -8), '#d8dadc'), // förmast
+    paint(new THREE.CylinderGeometry(0.06, 0.06, 4, 4, 1, true).translate(0, 6.5, 11), '#d8dadc'),
+    box(0.06, 0.9, 20, 2.55, 3.1, 1.5, '#e8e8e2'), box(0.06, 0.9, 20, -2.55, 3.1, 1.5, '#e8e8e2'), // reling
+  ]);
+  return [motor, sail, big, sjobris];
+}
+
+// Skrovets övre del (samma form), för tvåfärgat skrov
+function hullOnly(L, w, h) {
+  const s = new THREE.Shape();
+  s.moveTo(-w / 2, -L / 2); s.lineTo(w / 2, -L / 2); s.lineTo(w / 2, L * 0.12);
+  s.quadraticCurveTo(w / 2, L * 0.4, 0, L / 2); s.quadraticCurveTo(-w / 2, L * 0.4, -w / 2, L * 0.12); s.closePath();
+  return new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 4 }).rotateX(-Math.PI / 2);
 }
 
 const HULL_COLORS = ['#ffffff', '#ffffff', '#ffffff', '#1f3d6b', '#8e1c1c', '#2b4a3a', '#c9c3b5', '#3a3d42'];
@@ -80,38 +105,39 @@ export function buildBoats(boats = [], piers = []) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const geos = models();
   const n = boats.length / 5;
-  const byType = [[], [], []];
+  const byType = [[], [], [], []];
   for (let i = 0; i < n; i++) byType[boats[i * 5 + 3]]?.push(i);
   const inst = geos.map((g, t) => {
     if (!byType[t].length) return null;
     const m = new THREE.InstancedMesh(g, mat, byType[t].length);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const c = new THREE.Color();
-    byType[t].forEach((bi, k) => m.setColorAt(k, c.set(HULL_COLORS[boats[bi * 5 + 4] % HULL_COLORS.length])));
+    byType[t].forEach((bi, k) => m.setColorAt(k, c.set(t === 3 ? '#ffffff' : HULL_COLORS[boats[bi * 5 + 4] % HULL_COLORS.length])));
     meshes.push(m);
     tris += (g.attributes.position.count / 3) * byType[t].length;
     return m;
   });
 
-  // Bryggor: trädäck + stolpar var 4:e meter
-  const np = piers.length / 4;
-  if (np) {
-    const deck = new THREE.InstancedMesh(paint(new THREE.BoxGeometry(2.4, 0.22, 1), '#8a6b4a'), mat, np);
-    const postPos = [];
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i < np; i++) {
-      const x = piers[i * 4], z = piers[i * 4 + 1], ang = piers[i * 4 + 2] / 100, len = piers[i * 4 + 3];
-      q.setFromAxisAngle(up, ang);
-      m.compose(new THREE.Vector3(x, 0.55, z), q, new THREE.Vector3(1, 1, len));
-      deck.setMatrixAt(i, m);
-      const dx = Math.sin(ang), dz = Math.cos(ang);
-      for (let d = -len / 2 + 0.3; d <= len / 2; d += 4) for (const sd of [1, -1])
-        postPos.push([x + dx * d + dz * 1.15 * sd, z + dz * d - dx * 1.15 * sd]);
+  // Bryggor: trädäck (bryggans polygon) med kant ned i vattnet, stolpar längs kanten
+  if (piers.length) {
+    const parts = [], postPos = [];
+    for (const p of piers) {
+      const r = p.r;
+      if (r.length < 3) continue;
+      const shape = new THREE.Shape(r.map(([x, z]) => new THREE.Vector2(x, -z)));
+      const g = new THREE.ExtrudeGeometry(shape, { depth: 0.75, bevelEnabled: false }).rotateX(-Math.PI / 2);
+      parts.push(paint(g, '#8a6b4a'));
+      for (let i = 0; i < r.length; i++) {
+        const a = r[i], b = r[(i + 1) % r.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (let d = 0.3; d < L; d += 4) postPos.push([a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L]);
+      }
     }
-    const posts = new THREE.InstancedMesh(paint(new THREE.CylinderGeometry(0.12, 0.12, 1.4, 5, 1, true).translate(0, 0.45, 0), '#5b4331'), mat, postPos.length);
+    const deck = new THREE.Mesh(merge(parts), mat);
+    const posts = new THREE.InstancedMesh(paint(new THREE.CylinderGeometry(0.13, 0.13, 1.6, 5, 1, true).translate(0, 0.5, 0), '#5b4331'), mat, postPos.length);
+    const m = new THREE.Matrix4();
     postPos.forEach(([x, z], i) => posts.setMatrixAt(i, m.makeTranslation(x, 0, z)));
     meshes.push(deck, posts);
-    tris += np * 12 + postPos.length * 10;
+    tris += deck.geometry.attributes.position.count / 3 + postPos.length * 10;
   }
 
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
@@ -120,7 +146,7 @@ export function buildBoats(boats = [], piers = []) {
       if (!mesh) return;
       byType[type].forEach((bi, k) => {
         const ph = bi * 1.7;
-        const amp = type === 2 ? 0.4 : 1;
+        const amp = type === 3 ? 0.12 : type === 2 ? 0.4 : 1;
         e.set(Math.sin(t * 0.8 + ph) * 0.012 * amp, boats[bi * 5 + 2] / 100 + Math.sin(t * 0.3 + ph) * 0.02, Math.sin(t * 1.1 + ph * 1.3) * 0.035 * amp);
         q.setFromEuler(e);
         m.compose(p.set(boats[bi * 5], WATER_Y - 0.25 + Math.sin(t * 1.3 + ph) * 0.05 * amp, boats[bi * 5 + 1]), q, one);

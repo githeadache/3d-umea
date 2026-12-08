@@ -57,6 +57,16 @@ export class Course {
     this.reset();
   }
 
+  // Ringarna ligger på angiven höjd över marken (över vattnet: över ytan)
+  setGround(gy) {
+    RINGS.forEach(([x, y, z], i) => {
+      const r = this.rings[i];
+      r.mesh.position.y = y + gy(x, z);
+      r.center.copy(r.mesh.position);
+    });
+    this._style?.();
+  }
+
   reset() {
     this.index = 0;
     this.time = 0;

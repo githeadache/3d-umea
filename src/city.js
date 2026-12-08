@@ -3,16 +3,32 @@ import { buildBuildings, BuildingGrid } from './buildings.js';
 import { buildTrees } from './trees.js';
 import { buildLamps, buildCars } from './props.js';
 import { buildBoats } from './boats.js';
+import { setTerrain, groundAt, terrainGeometry, hasTerrain } from './terrain.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
 // varandra. Djupbufferten kan inte skilja dem på avstånd (z-fighting = flimmer),
 // så de ritas utan djupskrivning i fast ordning, som en målare: senare skikt
 // hamnar alltid överst. Hus, träd och broar ritas efteråt med vanligt djup.
 const LAYER = { ground: -9, urban: -8, green: -7, paved: -6, water: -5, rail: -4, road: -3, marking: -2 };
+// Terrängen själv skriver djup (så att kullar skymmer det som ligger bakom),
+// skikten ovanpå den skriver inte djup men dras fram med polygonOffset.
 function flatMat(mat, order, mesh) {
   mat.depthWrite = false;
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = -2;
+  mat.polygonOffsetUnits = -8;
   mesh.renderOrder = order;
   return mesh;
+}
+const gy = (x, z) => Math.max(0, groundAt(x, z));
+// Tät ut en linje så att den kan följa terrängen
+function densify(pts, step) {
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step);
+    for (let k = 1; k <= n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+  }
+  return out;
 }
 
 // Bygger Umeå ur den förbehandlade OSM-datan. Allt slås ihop till ett fåtal
@@ -41,7 +57,7 @@ function signedArea(r) {
 }
 
 // Platta polygoner (vatten, grönytor)
-function buildFlat(polys, y, colorOf) {
+function buildFlat(polys, y, colorOf, drape = true) {
   const pos = [], colr = [];
   const c = new THREE.Color();
   polys.forEach((p, i) => {
@@ -57,11 +73,23 @@ function buildFlat(polys, y, colorOf) {
       );
     } catch { return; }
     c.set(colorOf(p, i)).convertSRGBToLinear();
+    const fixed = p.y != null || !drape;
+    const hy = (v) => (p.y != null ? p.y + y : !drape ? y : gy(v[0], v[1]) + y);
+    const emit = (a, b, d, depth) => {
+      const l = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(d[0] - b[0], d[1] - b[1]), Math.hypot(a[0] - d[0], a[1] - d[1]));
+      if (!fixed && l > 12 && depth < 6) {
+        const m = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
+        const ab = m(a, b), bd = m(b, d), da = m(d, a);
+        emit(a, ab, da, depth + 1); emit(ab, b, bd, depth + 1); emit(da, bd, d, depth + 1); emit(ab, bd, da, depth + 1);
+        return;
+      }
+      for (const v of [a, b, d]) { pos.push(v[0], hy(v), v[1]); colr.push(c.r, c.g, c.b); }
+    };
     for (const t of tris) {
       let [a, b, d] = t.map((k) => all[k]);
       const cy = (b[1] - a[1]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[1] - a[1]);
       if (cy < 0) [b, d] = [d, b];
-      for (const v of [a, b, d]) { pos.push(v[0], y, v[1]); colr.push(c.r, c.g, c.b); }
+      emit(a, b, d, 0);
     }
   });
   const g = new THREE.BufferGeometry();
@@ -96,7 +124,7 @@ function pushRibbon(out, pts, width, heightAt, color, sides = 0) {
     }
     L.push([p[0] + nx * hw, p[1] + nz * hw]);
     R.push([p[0] - nx * hw, p[1] - nz * hw]);
-    H.push(heightAt(acc[i] / total));
+    H.push(heightAt(acc[i] / total, p));
   }
   const { pos, nor, col } = out;
   const push = (x, y, z, nx2, ny, nz2) => { pos.push(x, y, z); nor.push(nx2, ny, nz2); col.push(color.r, color.g, color.b); };
@@ -137,20 +165,22 @@ function buildLines(data) {
   // Ordning inom meshen = ritordning: gångvägar först, stora vägar sist (överst)
   const rank = (r) => (r.k === 'pedestrian' ? 1 : r.w <= 3 ? 0 : r.w < 8 ? 2 : 3);
   const roads = data.roads.slice().sort((a, b) => rank(a) - rank(b));
+  const drape = (lift) => (t, p) => gy(p[0], p[1]) + lift;
   for (const r of roads) {
     const c = r.k === 'pedestrian' ? stone : r.w >= 8 ? asphalt : r.w >= 4 ? minor : path;
     if (r.b) {
-      const peak = r.w >= 6 ? 9 : 6;
-      pushRibbon(bridge, r.p, r.w + 1, (t) => Y.road + peak * Math.sin(Math.PI * t) ** 0.6, c, 1.2);
-      pillarsAlong(r.p, peak, pillars);
+      const hAt = bridgeHeight(r.p, r.w >= 6 ? 9 : 6);
+      pushRibbon(bridge, densify(r.p, 8), r.w + 1, (t) => hAt(t), c, 1.2);
+      pillarsAlong(r.p, hAt, pillars);
     } else {
-      pushRibbon(ground, r.p, r.w, () => (r.w <= 3 ? Y.path : Y.road), c);
-      if (r.w >= 8 && r.k !== 'pedestrian') dashed(marks, r.p, white);
+      const pts = densify(r.p, 10);
+      pushRibbon(ground, pts, r.w, drape(r.w <= 3 ? Y.path : Y.road), c);
+      if (r.w >= 8 && r.k !== 'pedestrian') dashed(marks, pts, white);
     }
   }
   for (const r of data.rail) {
-    if (r.b) { pushRibbon(bridge, r.p, 5, (t) => Y.rail + 9 * Math.sin(Math.PI * t) ** 0.6, rail, 1.5); pillarsAlong(r.p, 9, pillars); }
-    else pushRibbon(railG, r.p, 3.5, () => Y.rail, rail);
+    if (r.b) { const hAt = bridgeHeight(r.p, 9); pushRibbon(bridge, densify(r.p, 8), 5, (t) => hAt(t), rail, 1.5); pillarsAlong(r.p, hAt, pillars); }
+    else pushRibbon(railG, densify(r.p, 10), 3.5, drape(Y.rail), rail);
   }
 
   const mk = (o, side) => {
@@ -167,7 +197,7 @@ function buildLines(data) {
     const geo = new THREE.BoxGeometry(1.4, 1, 1.4).translate(0, 0.5, 0);
     const inst = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#8d8a84' }), pillars.length);
     const m = new THREE.Matrix4();
-    pillars.forEach((p, i) => inst.setMatrixAt(i, m.makeScale(1, p[2], 1).setPosition(p[0], 0, p[1])));
+    pillars.forEach((p, i) => inst.setMatrixAt(i, m.makeScale(1, p[2], 1).setPosition(p[0], p[3] || 0, p[1])));
     meshes.push(inst);
   }
   return meshes;
@@ -182,13 +212,25 @@ function dashed(out, pts, color) {
     const dx = (b[0] - a[0]) / L, dz = (b[1] - a[1]) / L;
     for (let s = Math.ceil(acc / 9) * 9 - acc; s < L; s += 9) {
       const e = Math.min(L, s + 3);
-      pushRibbon(out, [[a[0] + dx * s, a[1] + dz * s], [a[0] + dx * e, a[1] + dz * e]], 0.18, () => Y.road, color);
+      pushRibbon(out, [[a[0] + dx * s, a[1] + dz * s], [a[0] + dx * e, a[1] + dz * e]], 0.18, (t, p) => gy(p[0], p[1]) + Y.road, color);
     }
     acc += L;
   }
 }
 
-export function pillarsAlong(pts, peak, out) {
+// Brohöjd längs bron (t = 0..1): rak linje mellan landfästena plus en båge.
+// Broar över älven når minst 8 m över vattnet, andra (över gator) får en båge.
+export function bridgeHeight(pts, peak) {
+  const n = pts.length, a = pts[0], b = pts[n - 1];
+  const g0 = gy(a[0], a[1]), g1 = gy(b[0], b[1]);
+  const mid = pts[n >> 1];
+  const overWater = groundAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) < 0 || groundAt(mid[0], mid[1]) < 0;
+  const bump = overWater ? Math.max(1, peak - Math.min(g0, g1)) : peak * 0.6;
+  return (t) => Y.road + g0 + (g1 - g0) * t + bump * Math.sin(Math.PI * t) ** 0.6;
+}
+
+export function pillarsAlong(pts, hAt, out) {
+  if (typeof hAt === 'number') { const pk = hAt; hAt = (t) => pk * Math.sin(Math.PI * t) ** 0.6; }
   let total = 0;
   for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
   if (total < 40) return;
@@ -199,8 +241,9 @@ export function pillarsAlong(pts, peak, out) {
     const seg = Math.hypot(b[0] - a[0], b[1] - a[1]);
     while (acc + seg >= next && next < total - 10) {
       const t = (next - acc) / seg;
-      const h = peak * Math.sin(Math.PI * (next / total)) ** 0.6 - 1.2;
-      if (h > 2) out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, h]);
+      const x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, g = gy(x, z);
+      const h = hAt(next / total) - 1.2 - g;
+      if (h > 2) out.push([x, z, h, g]);
       next += step;
     }
     acc += seg;
@@ -213,29 +256,30 @@ export async function loadCity(renderer, url) {
   const group = new THREE.Group();
 
   const b = data.bounds;
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2),
-    new THREE.MeshLambertMaterial({ color: '#6d7a5a' }),
-  );
-  flatMat(ground.material, LAYER.ground, ground);
-  group.add(ground);
-  // Lite ljusare "stadsyta" inom datans område
-  const urban = new THREE.Mesh(
-    new THREE.PlaneGeometry(b.x1 - b.x0, b.z1 - b.z0).rotateX(-Math.PI / 2).translate((b.x0 + b.x1) / 2, 0.01, (b.z0 + b.z1) / 2),
-    new THREE.MeshLambertMaterial({ color: '#8a8b7d' }),
-  );
-  group.add(flatMat(urban.material, LAYER.urban, urban));
+  setTerrain(data.terrain);
+  if (hasTerrain()) {
+    // Stadsmark i datans område, omgiven av en sluttande kant ut mot horisonten
+    const t = terrainGeometry();
+    const terrain = new THREE.Mesh(t, new THREE.MeshLambertMaterial({ color: '#8a8b7d' }));
+    terrain.renderOrder = LAYER.ground;
+    group.add(terrain);
+    group.add(apron(data.terrain));
+  } else {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#6d7a5a' }));
+    ground.renderOrder = LAYER.ground;
+    group.add(ground);
+  }
 
-  const greenGeo = buildFlat(data.green, Y.green, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#5f9e4a' : ['#6f9a4f', '#79a457', '#668f4a'][i % 3]));
+  const greenGeo = buildFlat(data.green, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#5f9e4a' : ['#6f9a4f', '#79a457', '#668f4a'][i % 3]));
   const green = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
   group.add(flatMat(green.material, LAYER.green, green));
 
   // Torg (stenbeläggning) och parkeringar (asfalt med ljusare ton)
   const paved = (data.paved || []).slice().sort((p, q) => (p.k === 'sq') - (q.k === 'sq'));
-  const pavedMesh = new THREE.Mesh(buildFlat(paved, Y.green, (p) => (p.k === 'sq' ? '#bdb5a7' : '#6c6e72')), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const pavedMesh = new THREE.Mesh(buildFlat(paved, 0.1, (p) => (p.k === 'sq' ? '#bdb5a7' : '#6c6e72')), new THREE.MeshLambertMaterial({ vertexColors: true }));
   group.add(flatMat(pavedMesh.material, LAYER.paved, pavedMesh));
 
-  const waterGeo = buildFlat(data.water, Y.water, () => '#ffffff');
+  const waterGeo = buildFlat(data.water, Y.water, () => '#ffffff', false);
   const water = new THREE.Mesh(waterGeo, new THREE.MeshPhongMaterial({ color: '#3b6f8f', specular: '#9fc4dd', shininess: 60 }));
   group.add(flatMat(water.material, LAYER.water, water));
 
@@ -255,7 +299,37 @@ export async function loadCity(renderer, url) {
   for (const m of boats.meshes) group.add(m);
 
   return {
-    group, grid: new BuildingGrid(colliders), bounds: b, update: boats.update,
+    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update: boats.update,
     stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris) },
   };
+}
+
+// Mark utanför datans område: från terrängens kant ut mot horisonten
+function apron(t) {
+  const { nx, nz, x0, z0, step, h } = t;
+  const loop = [];
+  for (let i = 0; i < nx; i++) loop.push([i, 0]);
+  for (let j = 1; j < nz; j++) loop.push([nx - 1, j]);
+  for (let i = nx - 2; i >= 0; i--) loop.push([i, nz - 1]);
+  for (let j = nz - 2; j > 0; j--) loop.push([0, j]);
+  const edge = loop.map(([i, j]) => Math.max(0, h[j * nx + i] / 10));
+  const avg = edge.reduce((s, v) => s + v, 0) / edge.length;
+  const cx = x0 + (nx - 1) * step / 2, cz = z0 + (nz - 1) * step / 2;
+  const pos = [], col = [];
+  const inner = new THREE.Color('#8a8b7d').convertSRGBToLinear(), outer = new THREE.Color('#6d7a5a').convertSRGBToLinear();
+  const P = loop.map(([i, j], k) => {
+    const x = x0 + i * step, z = z0 + j * step;
+    return { a: [x, edge[k], z], b: [cx + (x - cx) * 4, avg * 0.6, cz + (z - cz) * 4] };
+  });
+  for (let k = 0; k < P.length; k++) {
+    const p = P[k], q = P[(k + 1) % P.length];
+    for (const [v, c] of [[p.a, inner], [p.b, outer], [q.a, inner], [q.a, inner], [p.b, outer], [q.b, outer]]) { pos.push(...v); col.push(c.r, c.g, c.b); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  m.renderOrder = LAYER.ground;
+  return m;
 }

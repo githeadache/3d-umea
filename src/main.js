@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { loadCity } from './city.js';
+import { groundAt } from './terrain.js';
+import { Autopilot } from './autopilot.js';
+const autopilot = new Autopilot();
+const gy = (x, z) => Math.max(0, groundAt(x, z));
 import { Drone, createDroneModel } from './drone.js';
 import { Input } from './input.js';
 import { Course } from './course.js';
@@ -88,6 +92,7 @@ const statusEl = document.getElementById('status');
 loadCity(renderer, new URL('../data/umea.json', import.meta.url)).then((c) => {
   city = c;
   scene.add(c.group);
+  course.setGround(gy);
   statusEl.textContent = `Umeå laddat – ${c.stats.buildings} byggnader, ${c.stats.trees} träd`;
   console.log("city stats", JSON.stringify(c.stats));
   setTimeout(() => statusEl.remove(), 2500);
@@ -98,7 +103,7 @@ loadCity(renderer, new URL('../data/umea.json', import.meta.url)).then((c) => {
 });
 
 function resetDrone() {
-  drone.reset(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN.yaw);
+  drone.reset(SPAWN.x, SPAWN.y + gy(SPAWN.x, SPAWN.z), SPAWN.z, SPAWN.yaw);
   chaseYaw.v = SPAWN.yaw;
   lookPitch = 0;
   course.reset();
@@ -159,10 +164,11 @@ function updateCamera(dt) {
     const dist = 6;
     const target = new THREE.Vector3(
       drone.pos.x + Math.sin(chaseYaw.v) * Math.cos(a) * dist,
-      Math.max(drone.pos.y + Math.sin(a) * dist, 0.8),
+      drone.pos.y + Math.sin(a) * dist,
       drone.pos.z + Math.cos(chaseYaw.v) * Math.cos(a) * dist,
     );
     rig.position.lerp(target, 1 - Math.exp(-dt * 8));
+    rig.position.y = Math.max(rig.position.y, gy(rig.position.x, rig.position.z) + 0.8);
     rig.rotation.set(0, chaseYaw.v, 0);
     model.visible = true;
     if (!inVR) camera.rotation.set(-a + 0.1, 0, 0);
@@ -192,7 +198,7 @@ function drawHud() {
   g.textBaseline = 'middle';
   const kmh = Math.round(drone.speed * 3.6);
   g.fillText(`${kmh} km/h`, 26, 58);
-  g.fillText(`${Math.round(drone.pos.y)} m`, 280, 58);
+  g.fillText(`${Math.round(drone.pos.y - gy(drone.pos.x, drone.pos.z))} m`, 280, 58);
   g.font = '500 26px system-ui, sans-serif';
   g.fillStyle = input.state.sport ? '#ffb347' : '#9fc4dd';
   g.fillText(input.state.sport ? 'SPORT' : 'NORMAL', 26, 118);
@@ -206,11 +212,11 @@ function drawHud() {
   const msg = course.message;
   g.font = msg ? '700 28px system-ui, sans-serif' : '500 22px system-ui, sans-serif';
   g.fillStyle = msg ? '#ffd27a' : '#e9f2f8';
-  g.fillText(msg ? msg.text : course.status(), 26, 188, 460);
+  g.fillText(msg ? msg.text : autopilot.on ? 'AUTOPILOT · åtta över centrum och Universitetet' : course.status(), 26, 188, 460);
   hudTex.needsUpdate = true;
 }
 
-window.__sim = { drone, course, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
+window.__sim = { drone, course, autopilot, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((time) => {
@@ -230,7 +236,16 @@ renderer.setAnimationLoop((time) => {
   input.aim = lookPitch;
   crosshair.style.display = !renderer.xr.isPresenting && camMode === 'fpv' ? 'block' : 'none';
 
-  if (city) {
+  // Autopilot när ingen styr på 10 s (inte under ringbanan)
+  const f = inp.free;
+  const active = input.pressed.size > 0 || (input.look && (input.look.dx || input.look.dy)) ||
+    Math.abs(inp.throttle) + Math.abs(inp.yaw) + Math.abs(inp.pitch) + Math.abs(inp.roll) > 0.05 ||
+    (f && (f.fwd || f.strafe || f.up));
+  const auto = city && autopilot.tick(dt, active, course.active);
+  if (auto) {
+    autopilot.fly(dt, drone, gy);
+    if (Math.abs(lookPitch) > 0.01) lookPitch *= 1 - Math.min(1, dt * 1.5);
+  } else if (city) {
     // Fysiken i delsteg så att snabba flygningar inte går igenom väggar
     const steps = Math.ceil(dt / (1 / 120));
     let impact = 0;

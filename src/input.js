@@ -3,6 +3,8 @@
 //   vänster spak: gas (upp/ned) + gir (vänster/höger)
 //   höger spak:   tippning framåt/bakåt + rollning vänster/höger
 
+import { TouchControls } from './touch.js';
+
 const DEAD = 0.12;
 const dz = (v) => (Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD));
 const expo = (v) => Math.sign(v) * (0.35 * Math.abs(v) + 0.65 * v * v);
@@ -35,6 +37,7 @@ export class Input {
       if (document.pointerLockElement === canvas || e.buttons) { this.mouse.dx += e.movementX; this.mouse.dy += e.movementY; }
     });
     addEventListener('blur', () => this.keys.clear());
+    this.touch = new TouchControls(this);
   }
 
   _edge(name, down, now) {
@@ -51,11 +54,13 @@ export class Input {
     const k = this.keys;
     // Fri flygning: musen siktar, pil upp/W gasar åt siktet, pil ned/S backar,
     // ←→/A D i sidled, Space/E upp, Q ned
-    const kb = {
+    let kb = {
       fwd: (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
       strafe: (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0),
       up: (k.has('Space') || k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0),
     };
+    kb = this.touch.apply(kb);
+    s.sport ||= this.touch.sport;
     this.look = { dx: this.mouse.dx, dy: this.mouse.dy };
     this.mouse.dx = this.mouse.dy = 0;
     s.sport ||= k.has('ShiftLeft') || k.has('ShiftRight');

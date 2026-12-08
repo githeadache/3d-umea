@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { groundAt } from './terrain.js';
 
 // Fyra lågpolygonträd som instansieras: 0 gran/tall, 1 björk, 2 lövträd, 3 poppel.
 // data.trees är en platt lista [x, z, typ, skala*100, ...].
@@ -73,7 +74,7 @@ export function buildTrees(flat) {
     const r = ((x * 73856093) ^ (z * 19349663)) >>> 0;
     const rnd = (r % 1000) / 1000;
     q.setFromAxisAngle(up, rnd * Math.PI * 2);
-    m.compose(p.set(x, 0, z), q, s.set(k, k * (0.9 + rnd * 0.25), k));
+    m.compose(p.set(x, Math.max(0, groundAt(x, z)), z), q, s.set(k, k * (0.9 + rnd * 0.25), k));
     const mesh = meshes[t];
     mesh.setMatrixAt(used[t], m);
     // Nyansvariation, björkar ibland gulare

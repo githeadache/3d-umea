@@ -4,8 +4,10 @@
 //   node scripts/fetch-osm.mjs --refresh  hämtar om från Overpass
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { LANDMARKS } from './landmarks.mjs';
+import { buildTerrain, sampler } from './terrain.mjs';
 
-const BBOX = { s: 63.808, w: 20.215, n: 63.842, e: 20.330 };
+// Söderut till och med Ön (Vakin, Öns reningsverk, Öbacka småbåtshamn)
+const BBOX = { s: 63.796, w: 20.215, n: 63.842, e: 20.330 };
 const ORIGIN = { lat: 63.8258, lon: 20.2630 };
 const CACHE = new URL('./.cache/osm-raw.json', import.meta.url);
 
@@ -31,6 +33,10 @@ const query = `
   relation["landuse"~"forest|grass"](${bb}); relation["natural"~"wood"](${bb});
   way["railway"="rail"](${bb});
   way["place"="square"](${bb}); way["amenity"="parking"](${bb});
+  way["man_made"="pier"](${bb}); way["leisure"="marina"](${bb});
+  way["man_made"~"storage_tank|silo|wastewater_tank"](${bb}); way["man_made"="wastewater_plant"](${bb});
+  way["landuse"="basin"](${bb}); way["natural"="water"]["water"~"basin|wastewater|reservoir"](${bb});
+  node["name"="Sjöbris"](${bb});
   node["natural"="tree"](${bb}); way["natural"="tree_row"](${bb});
 );
 out geom;
@@ -255,6 +261,9 @@ function makeBuilding(el, ring, holes, idx, lm) {
   if (levels && eave - base > 0) b.fh = r1((eave - base) / levels);
   if (lm) b.n = t.name || lm.match;
   if (core) b.c = 1;
+  if (lm?.det) { b.dt = 1; if (lm.trim) b.tc = lm.trim; }
+  if (lm?.sign) b.sg = lm.sign;
+  if (lm?.flags) b.fl = lm.flags;
   return b;
 }
 
@@ -355,6 +364,27 @@ for (const el of data.elements) {
   }
 }
 
+// Stora ytor delas i 40 m-bitar så att de kan draperas över terrängen
+function splitPoly(p) {
+  const ring = open(p.r);
+  const bx = bboxOf(ring), A = Math.abs(area(ring));
+  if (A < 1600 || ring.length < 3) return [p];
+  const out = [], S = 40;
+  for (let gx = Math.floor(bx.x0 / S); gx <= Math.floor(bx.x1 / S); gx++)
+    for (let gz = Math.floor(bx.z0 / S); gz <= Math.floor(bx.z1 / S); gz++) {
+      const x0 = gx * S, x1 = x0 + S, z0 = gz * S, z1 = z0 + S;
+      let r = ring;
+      const clip = (keep, cut) => { const o = []; for (let i = 0; i < r.length; i++) { const c = r[i], q = r[(i + r.length - 1) % r.length]; if (keep(c)) { if (!keep(q)) o.push(cut(q, c)); o.push(c); } else if (keep(q)) o.push(cut(q, c)); } r = o; };
+      const at = (a, b, ax, v) => { const t = (v - a[ax]) / (b[ax] - a[ax]); return [r1(a[0] + (b[0] - a[0]) * t), r1(a[1] + (b[1] - a[1]) * t)]; };
+      clip((c) => c[0] >= x0, (a, b) => at(a, b, 0, x0)); if (r.length < 3) continue;
+      clip((c) => c[0] <= x1, (a, b) => at(a, b, 0, x1)); if (r.length < 3) continue;
+      clip((c) => c[1] >= z0, (a, b) => at(a, b, 1, z0)); if (r.length < 3) continue;
+      clip((c) => c[1] <= z1, (a, b) => at(a, b, 1, z1)); if (r.length < 3) continue;
+      if (Math.abs(area(r)) > 0.5) out.push({ ...p, r });
+    }
+  return out;
+}
+
 // Landmärken
 const lmByKey = new Map();
 for (const l of LANDMARKS) lmByKey.set(l.match, l);
@@ -415,7 +445,9 @@ for (const p of partRecs) {
   for (const k of ['height', 'roof:shape', 'min_height', 'roof:height']) if (p.el.tags[k]) tags[k] = p.el.tags[k];
   if (!p.el.tags['building:levels']) delete tags['building:levels'];
   if (p.el.tags['building:levels']) tags['building:levels'] = p.el.tags['building:levels'];
-  const lm = parent?.lm ? { ...parent.lm, h: undefined, e: undefined, s: p.el.tags['roof:shape'] ? undefined : parent.lm.s, tower: undefined, rh: undefined } : null;
+  const own = lmFor(p.el);
+  if (own) usedLm.add(own.match);
+  const lm = own || (parent?.lm ? { ...parent.lm, h: undefined, e: undefined, s: p.el.tags['roof:shape'] ? undefined : parent.lm.s, tower: undefined, rh: undefined, sign: undefined, flags: undefined } : null);
   const b = makeBuilding({ ...p.el, tags }, p.r, [], idx++, lm);
   // Konturen finns kvar och delen sticker inte upp ovanför den → dela samma väggar = flimmer
   if (b && parent?.b && b.t <= parent.b.t + 0.3) { skippedParts++; continue; }
@@ -522,6 +554,32 @@ for (const g of out.green) {
 }
 console.log(`Träd ${out.trees.length / 4}: karterade ${mapped}, alléer ${rows}, parker ${parkTrees}, skog ${out.trees.length / 4 - mapped - rows - parkTrees}`);
 
+// ---------- Terräng ----------
+out.terrain = await buildTerrain({ ORIGIN, LIM, pip, cacheDir: new URL('./.cache/dem/', import.meta.url),
+  water: out.water.map((w) => ({ r: open(w.r), holes: (w.holes || []).map(open), A: Math.abs(area(open(w.r))) })) });
+const groundAt = sampler(out.terrain);
+// Små vattenytor (bassänger, dammar) ligger på markens nivå, inte älvens
+for (const w of out.water) {
+  const A = Math.abs(area(open(w.r)));
+  if (A > 50000) continue;
+  const r = open(w.r); let lo = Infinity;
+  for (const p of r) lo = Math.min(lo, groundAt(p[0], p[1]));
+  if (lo > 1) w.y = Math.round((lo - 0.3) * 10) / 10;
+}
+// Husen ställs på marken: lägsta markhöjd under fotavtrycket
+for (const b of out.buildings) {
+  // Lägsta mark i fotavtrycket + 12 m marginal, så att delar av samma hus hamnar lika
+  const bx = bboxOf(b.r); let lo = Infinity;
+  for (let x = bx.x0 - 12; x <= bx.x1 + 12; x += 8) for (let z = bx.z0 - 12; z <= bx.z1 + 12; z += 8) lo = Math.min(lo, groundAt(x, z));
+  const g = Math.max(0, Math.round((lo - 0.2) * 10) / 10);
+  b.b = r1((b.b || 0) + g); b.e = r1(b.e + g); b.t = r1(b.t + g); if (g) b.g = g;
+}
+const pieces = (arr) => arr.flatMap(splitPoly);
+const nG = out.green.length, nP = out.paved.length;
+out.green = pieces(out.green);
+out.paved = pieces(out.paved);
+console.log(`Ytor uppdelade för terräng: grönt ${nG} → ${out.green.length}, torg/parkering ${nP} → ${out.paved.length}`);
+
 // ---------- Gatlyktor och bilar i centrum ----------
 function inBuildingOrWater(x, z) {
   for (const it of blockGrid.get(bk(x, z)) || []) if (it.poly && pip(x, z, it.poly)) return true;
@@ -591,69 +649,79 @@ for (const pk of out.paved) {
 }
 console.log(`Gatlyktor ${out.lamps.length / 3}, bilar ${out.cars.length / 4}, torg/parkeringar ${out.paved.length}`);
 
-// ---------- Båtar förtöjda längs älven ----------
-// Båtar längs stränderna i stadsdelen kring centrum, plus bryggor med båtar
-// på båda sidor. Typer: 0 motorbåt, 1 segelbåt, 2 större båt (ångbåt/husbåt).
+// ---------- Båtar i gästhamnar och småbåtshamnar ----------
+// Bara vid bryggor som finns i OSM (man_made=pier): gästbryggan vid Kajen,
+// Öbacka småbåtshamn, Lundåkern m.fl. Restaurangbåten Sjöbris ligger vid sin brygga.
+// Typer: 0 motorbåt, 1 segelbåt, 2 större båt, 3 Sjöbris (ångbåt från 1915).
 {
-  const river = out.water.reduce((a, b) => (Math.abs(area(b.r)) > Math.abs(area(a.r)) ? b : a));
-  const wet = (x, z) => pip(x, z, river.r) && !(river.holes || []).some((h) => pip(x, z, h));
-  const bridgeSegs = [];
-  for (const rd of out.roads) if (rd.b) for (let i = 1; i < rd.p.length; i++) bridgeSegs.push([rd.p[i - 1], rd.p[i]]);
-  for (const r of out.rail) if (r.b) for (let i = 1; i < r.p.length; i++) bridgeSegs.push([r.p[i - 1], r.p[i]]);
-  const nearBridge = (x, z, d) => bridgeSegs.some(([a, b]) => {
-    const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
-    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
-    return Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) < d;
-  });
+  const rivers = out.water.filter((w) => Math.abs(area(open(w.r))) > 50000 && w.y == null);
+  const wet = (x, z) => rivers.some((w) => pip(x, z, open(w.r)) && !(w.holes || []).some((h) => pip(x, z, open(h))));
   const placed = [];
   const free = (x, z, d) => placed.every((p) => Math.hypot(p[0] - x, p[1] - z) > d);
-  const LEN = [6, 9.5, 15];
   const addBoat = (x, z, ang, type) => {
     placed.push([x, z]);
     out.boats.push(r1(x), r1(z), Math.round(ang * 100), type, Math.floor(hash(sn++) * 8));
   };
-  const ring = open(river.r);
-  let since = 0, sincePier = 60;
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i], b = ring[(i + 1) % ring.length];
-    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (L < 1) continue;
-    const dx = (b[0] - a[0]) / L, dz = (b[1] - a[1]) / L;
-    for (let t = 0; t < L; t += 4) {
-      since += 4; sincePier += 4;
-      const px = a[0] + dx * t, pz = a[1] + dz * t;
-      // Bara stadsnära stränder, inte vid bbox-kanten och inte vid broar
-      if (px < -850 || px > 900 || Math.abs(px - LIM.x0) < 30 || Math.abs(px - LIM.x1) < 30) continue;
-      let nx = -dz, nz = dx;
-      if (!wet(px + nx * 6, pz + nz * 6)) { nx = -nx; nz = -nz; }
-      if (!wet(px + nx * 6, pz + nz * 6) || nearBridge(px, pz, 30)) continue;
-      const along = Math.atan2(dx, dz);
-      // Brygga ut från stranden med båtar på båda sidor
-      if (sincePier > 260 && hash(sn++) < 0.2) {
-        const plen = 18 + Math.floor(hash(sn++) * 3) * 6;
-        const ex = px + nx * plen, ez = pz + nz * plen;
-        if (wet(ex, ez) && wet(px + nx * (plen + 6), pz + nz * (plen + 6)) && !nearBridge(ex, ez, 30)) {
-          const pang = Math.atan2(nx, nz);
-          out.piers.push(r1(px + nx * plen / 2), r1(pz + nz * plen / 2), Math.round(pang * 100), plen);
-          for (let d = 5; d < plen - 2; d += 4.2) for (const sd of [1, -1]) {
-            if (hash(sn++) > 0.5) continue;
-            const off = 3.2 * sd, x = px + nx * d + dx * off, z = pz + nz * d + dz * off;
-            if (wet(x, z) && free(x, z, 3)) addBoat(x, z, pang, hash(sn++) < 0.3 ? 1 : 0);
-          }
-          sincePier = 0; since = 0;
-          continue;
+  const sjobris = data.elements.find((e) => e.type === 'node' && e.tags?.name === 'Sjöbris');
+  const sjoP = sjobris ? proj(sjobris) : null;
+  let nPiers = 0;
+  for (const el of data.elements) {
+    if (el.tags?.man_made !== 'pier' || el.type !== 'way' || !el.geometry) continue;
+    const pts = el.geometry.map(proj);
+    const closed = pts.length > 3 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
+    let deck, box, c;
+    if (closed) {
+      deck = open(pts); box = obb(deck); c = centroid(deck);
+      if (!box) continue;
+    } else {
+      // Linjebrygga: rektangel 2,4 m bred längs linjen (raka flytbryggor)
+      const a = pts[0], b = pts[pts.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 6) continue;
+      const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L, w = 1.2;
+      deck = [[a[0] - uz * w, a[1] + ux * w], [b[0] - uz * w, b[1] + ux * w], [b[0] + uz * w, b[1] - ux * w], [a[0] + uz * w, a[1] - ux * w]].map((p) => p.map(r1));
+      box = { hl: L / 2, hw: w, ux, uz }; c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    }
+    out.piers.push({ r: deck });
+    nPiers++;
+    const ang = Math.atan2(box.ux, box.uz);
+    const at = (u, v) => [c[0] + box.ux * u - box.uz * v, c[1] + box.uz * u + box.ux * v];
+    // Sjöbris: ångbåten längs brygghuvudets vattensida, inglasad paviljong på bryggan
+    if (sjoP && Math.hypot(sjoP[0] - c[0], sjoP[1] - c[1]) < 40) {
+      for (const sd of [1, -1]) {
+        const [x, z] = at(0, sd * (box.hw + 3.6));
+        if (wet(x, z)) { addBoat(x, z, ang, 3); break; }
+      }
+      const pav = [at(-box.hl + 1, -box.hw + 0.8), at(box.hl * 0.35, -box.hw + 0.8), at(box.hl * 0.35, box.hw - 0.8), at(-box.hl + 1, box.hw - 0.8)].map((p) => p.map(r1));
+      // Paviljongen hamnar på landsidan av bryggan
+      const landEnd = wet(...at(box.hl, 0)) ? 1 : -1;
+      const pv = landEnd > 0 ? pav : pav.map(([x, z]) => [r1(2 * c[0] - x), r1(2 * c[1] - z)]);
+      out.buildings.push({ r: pv, b: 0.8, e: 4.6, t: 4.9, wc: '#e9ecef', rc: '#3a3a3c', wt: 2, n: 'Sjöbris (paviljong)' });
+      continue;
+    }
+    if (closed && box.hw > 2.2) {
+      // Kajbrygga (t.ex. gästbryggan vid Kajen): båtar längs med, på vattensidan
+      for (const sd of [1, -1]) {
+        if (!wet(...at(0, sd * (box.hw + 4)))) continue;
+        for (let u = -box.hl + 5; u < box.hl - 4; u += 0) {
+          const type = hash(sn++) < 0.3 ? 1 : hash(sn++) < 0.1 ? 2 : 0, len = [6, 9.5, 15][type];
+          u += len / 2;
+          if (u > box.hl - 3) break;
+          const [x, z] = at(u, sd * (box.hw + (type === 2 ? 2.6 : 1.8)));
+          if (hash(sn++) < 0.75 && wet(x, z) && free(x, z, 3)) addBoat(x, z, ang, type);
+          u += len / 2 + 1.5;
         }
       }
-      // Båt längs kajen
-      if (since > 14 && hash(sn++) < 0.07) {
-        const type = hash(sn++) < 0.12 ? 2 : hash(sn++) < 0.35 ? 1 : 0;
-        const off = type === 2 ? 4.5 : 3;
-        const x = px + nx * off, z = pz + nz * off;
-        if (wet(x, z) && free(x, z, LEN[type] * 0.75)) { addBoat(x, z, along, type); since = -LEN[type]; }
+    } else {
+      // Flytbrygga: båtar med fören mot bryggan på båda sidor
+      for (let u = -box.hl + 2.5; u < box.hl - 1; u += 3.4) for (const sd of [1, -1]) {
+        if (hash(sn++) > 0.7) continue;
+        const type = hash(sn++) < 0.25 ? 1 : 0, half = type ? 4.75 : 3;
+        const [x, z] = at(u, sd * (box.hw + 0.4 + half));
+        if (wet(x, z) && free(x, z, 2.8)) addBoat(x, z, ang + Math.PI / 2 * sd, type);
       }
     }
   }
-  console.log(`Båtar ${out.boats.length / 5}, bryggor ${out.piers.length / 4}`);
+  console.log(`Båtar ${out.boats.length / 5} vid ${nPiers} bryggor`);
 }
 
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });

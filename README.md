@@ -28,10 +28,32 @@ Inom centrumfyrkanten kring Rådhustorget finns extra detaljer: ~580 gatlyktor, 
 gatorna och på parkeringsplatser, streckade mittlinjer, torg och gågator i sten, skyltfönster i
 bottenvåningarna, takbrädd och ventilationsaggregat på platta tak samt skorstenar på sadeltak.
 
-### Båtar
+### Terräng
 
-~120 båtar ligger förtöjda längs stränderna kring centrum och vid ~20 träbryggor: motorbåtar, segelbåtar med mast
-och några större båtar med överbyggnad. De gungar lätt på vattnet.
+Marken följer öppna höjddata (AWS Terrain Tiles / Terrarium, ~4 m upplösning, filtrerat till ett 20 m-rutnät
+relativt älvens yta). Centrum ligger ~10 m över älven, Stadshuset ~18 m och Gammlia ~50 m. Hus, träd, vägar,
+lyktor och bilar står på marken; broarna går mellan landfästena med minst ~8 m fri höjd över vattnet.
+Höjddatan är en ytmodell (med träd och hus), därför används lägsta värdet i varje 20 m-ruta.
+
+### Båtar och gästhamnar
+
+Båtarna ligger bara vid bryggor som finns i OSM: gästbryggan vid Kajen, Öbacka småbåtshamn, Lundåkern och några
+mindre bryggor (~250 båtar, 17 bryggor). Motorbåtar och segelbåtar ligger med fören mot flytbryggorna, längs med
+kajbryggorna. Restaurangbåten **Sjöbris** (ångbåt från 1915) ligger vid sin brygga med den inglasade paviljongen.
+
+### Detaljerade byggnader
+
+- **Umeå stadshus** (f.d. K4-området): huvudbyggnaden, flyglarna, Brohuset, grindstugorna och Ryttmästaren med
+  valmade tak, takfotslister, sockel och våningsband, glasade Länken och tre flaggstänger.
+- **Umeå Energi**: kontoret vid Storgatan/älven med skylt mot älven, och Smörasken (Gamla bankhuset, 1877).
+- **Vakin** på Ön (Öns reningsverk, Övägen 37): kontoret med skylt och flaggor, processhallarna och rötkamrarna.
+
+Färger och höjder som inte står i OSM är uppskattningar.
+
+## Autopilot
+
+Styr du inte på 10 sekunder tar autopiloten över och flyger en åtta på ~85 m höjd: en ögla över centrum och
+en runt Universitetet (~7,4 km, ~8 min per varv). Rör valfri kontroll för att ta över igen.
 
 ### Flimmer
 
@@ -58,6 +80,10 @@ bästa tid sparas i headsetet. B/Y (R på tangentbordet) startar om.
 | Sikta upp/ned | huvudet | musen ↑↓ | – |
 | Sidled | höger spak ←→ | ← / → eller A / D | höger spak ←→ |
 | Upp/ned | vänster spak ↑↓ | Space/E / Q | vänster spak ↑↓ |
+
+**Mobil:** öppna sidan i mobilens webbläsare (gärna liggande). Vänster spak = upp/ned och sväng, höger spak =
+framåt/bakåt och sidled, dra med fingret i bilden för att titta/sikta. Knappar uppe till höger: Kamera, Sport,
+Bana, Återställ.
 | Sportläge / snabbt | avtryckare | Shift | RT/LT |
 | Byt kamera (FPV / tredje person) | A / X | C | Y / △ |
 | Ringbanan på/av | vänster spak-klick | T | X / □ |
@@ -89,7 +115,7 @@ npm run fetch-osm              # bearbeta om från cache
 npm run fetch-osm -- --refresh # hämta ny data från Overpass
 ```
 
-Data © OpenStreetMap-bidragsgivare, ODbL.
+Data © OpenStreetMap-bidragsgivare, ODbL. Höjddata: AWS Terrain Tiles (Mapzen/Terrarium).
 
 ## Struktur
 
@@ -99,7 +125,10 @@ Data © OpenStreetMap-bidragsgivare, ODbL.
 - `src/buildings.js` – hus, takformer, fönster-shader, kollision
 - `src/trees.js` – instansierade träd
 - `src/props.js` – gatlyktor och bilar
-- `src/boats.js` – båtar och bryggor
+- `src/boats.js` – båtar, bryggor och Sjöbris
+- `scripts/terrain.mjs` / `src/terrain.js` – höjddata och terräng
+- `src/autopilot.js` – automatisk åtta-rutt
+- `src/touch.js` – pekskärmsstyrning för mobil
 - `src/drone.js` – drönarmodell och flygfysik
 - `src/course.js` – ringbanan, tidtagning och rekord
 - `src/input.js` – Quest-kontroller, gamepad, tangentbord

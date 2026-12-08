@@ -7,6 +7,8 @@
 //       wc / rc = fasad- / takfärg, wt = fönstertyp (0 inga, 1 vanliga, 2 glas,
 //       3 villa, 4 lärkpanel), pitch = taklutning i grader,
 //       tower = { at: 'west'|'east'|'north'|'south'|'center', w, h, spire, wc, rc }
+//       det = 1: profilerad takfotslist + sockel, trim = listens färg
+//       sign = { t: text, d: fasadriktning, bg, fg }, flags = { n, d } (flaggstänger framför fasaden)
 
 export const LANDMARKS = [
   // Kyrkor
@@ -28,11 +30,11 @@ export const LANDMARKS = [
   { match: 'Tullkammaren', s: 'gabled', pitch: 40, wc: '#a34b36', rc: '#5a5d61' },
   { match: 'Hamnmagasinet', s: 'gabled', pitch: 35, wc: '#a34b36', rc: '#5a5d61' },
   { match: 'Umeå Folkets Hus', s: 'flat', wc: '#bdb8ae', wt: 2 },
-  { match: 'Smörasken', s: 'hipped', pitch: 30, wc: '#e2c76a', rc: '#9a3b2b' },
+  { match: 'Smörasken', s: 'hipped', pitch: 30, e: 9.5, wc: '#e2c76a', rc: '#9a3b2b', det: 1, trim: '#f1ead6' },
   { match: 'von Ahnska magasinet', s: 'gabled', pitch: 35, wc: '#8f2e23', rc: '#3a3a3c', wt: 3 },
   { match: 'Hovrätten för övre Norrland', s: 'hipped', pitch: 30, wc: '#e6d6ad', rc: '#3a3a3c' },
   { match: 'Elite Hotel Mimer', s: 'hipped', pitch: 32, wc: '#dcc58f', rc: '#3a3a3c' },
-  { match: 'Umeå stadshus', s: 'gabled', pitch: 35, wc: '#e6dcc6', rc: '#3a3a3c' },
+  { match: 'Umeå stadshus', s: 'hipped', pitch: 30, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
   { match: 'Åhlénshuset', s: 'flat', wc: '#c9c1b2' },
   { match: 'w120303285', h: 47, s: 'flat', wc: '#b8bec4', wt: 2 }, // Scandic Plaza, 14 våningar
   { match: 'Länsresidenset i Umeå', s: 'hipped', pitch: 30, wc: '#e6cf8c', rc: '#3a3a3c' },
@@ -73,6 +75,30 @@ export const LANDMARKS = [
   { match: 'Umevatoriet', s: 'gabled', pitch: 35, wc: '#8f2e23', rc: '#3a3a3c', wt: 3 },
   { match: 'IKSU sport', s: 'flat', wc: '#a9b0b5' },
   { match: 'Visionite Arena', s: 'flat', wc: '#9aa3aa' },
+
+  // Umeå stadshus (f.d. K4-regementets byggnader + modern länkbyggnad)
+  { match: 'w467942858', s: 'hipped', pitch: 30, e: 13, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4', flags: { n: 3, d: 'north' } },
+  { match: 'Östra flygeln', s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Västra flygeln', s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Södra flygeln', s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Restaurangen', s: 'hipped', pitch: 28, e: 6, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Länken', s: 'flat', e: 9, wc: '#b7c8d3', wt: 2 },
+  { match: 'Brohuset', e: 9, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Ryttmästaren', s: 'hipped', pitch: 30, e: 8, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Västra grindstugan', s: 'hipped', pitch: 32, e: 3.6, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4', wt: 3 },
+  { match: 'Östra grindstugan', s: 'hipped', pitch: 32, e: 3.6, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4', wt: 3 },
+
+  // Umeå Energi: kontoret vid Storgatan/älven och Smörasken (Gamla bankhuset, 1877)
+  { match: 'w120735302', s: 'flat', e: 13, wc: '#d8d1c2', wt: 5, det: 1, trim: '#efece4', sign: { t: 'UMEÅ ENERGI', d: 'south', bg: '#0b4a7a', fg: '#ffffff' } },
+
+  // Vakin, Öns reningsverk (Övägen 37)
+  { match: 'w249688818', s: 'flat', e: 11, wc: '#cfd5d8', wt: 2, det: 1, trim: '#2f6f9f', sign: { t: 'VAKIN', d: 'north', bg: '#00539b', fg: '#ffffff' }, flags: { n: 3, d: 'north' } },
+  { match: 'w120807097', s: 'flat', e: 9, wc: '#b5bcc0', rc: '#6b7074', wt: 0, det: 1, trim: '#2f6f9f' },
+  { match: 'w412920465', s: 'flat', e: 10, wc: '#a9b1b5', rc: '#6b7074', wt: 0, det: 1, trim: '#2f6f9f' },
+  { match: 'w412920463', s: 'dome', e: 15, rh: 3.5, wc: '#7d868c', rc: '#8f989e', wt: 0 },
+  { match: 'w412920464', s: 'dome', e: 15, rh: 3.5, wc: '#7d868c', rc: '#8f989e', wt: 0 },
+  { match: 'w612069164', s: 'gabled', pitch: 12, e: 8, wc: '#b5bcc0', rc: '#6b7074', wt: 0 },
+  { match: 'w612069163', s: 'flat', e: 11, wc: '#9aa3a8', wt: 0 },
 
   // Gammlia och äldre gårdar
   { match: 'Sävargården', s: 'hipped', pitch: 32, wc: '#e2cf8a', rc: '#3a3a3c', wt: 3 },

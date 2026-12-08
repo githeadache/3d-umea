@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { groundAt } from './terrain.js';
 
 // Byggnader med riktiga takformer. Varje tak beskrivs som "minimum av plan":
 // sadeltak = 2 plan, valmat = 4, mansard = 8 osv. Fotavtrycket klipps i en bit
@@ -161,9 +162,11 @@ const tmpC = new THREE.Color();
 const ROOF_LIFT = new THREE.Color(0.32, 0.33, 0.35);
 const lin = (hex) => tmpC.set(hex).convertSRGBToLinear().clone();
 
+// Våningsmönstret räknas från husets markplan (husen står på terrängen)
+let floorBase = 0;
 function addWall(buf, a, b, y0, ya, yb, c, u0, len, uScale, fh, win, nx, nz) {
   // Fyrhörning från y0 upp till ya (vid a) och yb (vid b)
-  const u1 = u0 + len / uScale, v0 = y0 / fh, va = ya / fh, vb = yb / fh;
+  const u1 = u0 + len / uScale, v0 = (y0 - floorBase) / fh, va = (ya - floorBase) / fh, vb = (yb - floorBase) / fh;
   buf.v(a[0], y0, a[1], nx, 0, nz, c, u0, v0, win); buf.v(b[0], y0, b[1], nx, 0, nz, c, u1, v0, win); buf.v(b[0], yb, b[1], nx, 0, nz, c, u1, vb, win);
   buf.v(a[0], y0, a[1], nx, 0, nz, c, u0, v0, win); buf.v(b[0], yb, b[1], nx, 0, nz, c, u1, vb, win); buf.v(a[0], ya, a[1], nx, 0, nz, c, u0, va, win);
 }
@@ -277,12 +280,118 @@ function inRing(x, z, ring) {
   return c;
 }
 
+// Utskjutande band runt fasaden (takfotslist, sockel, våningsband)
+function addBand(buf, ring, y0, y1, out, c, under = true) {
+  let r = ring;
+  if (signedArea(r) > 0) r = r.slice().reverse();
+  const n = r.length, N = [];
+  for (let i = 0; i < n; i++) {
+    const a = r[i], b = r[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    N.push([-(b[1] - a[1]) / L, (b[0] - a[0]) / L]);
+  }
+  const O = r.map((p, i) => {
+    const n1 = N[(i + n - 1) % n], n2 = N[i];
+    let mx = n1[0] + n2[0], mz = n1[1] + n2[1];
+    const ml = Math.hypot(mx, mz) || 1; mx /= ml; mz /= ml;
+    const k = out / Math.max(0.35, mx * n2[0] + mz * n2[1]);
+    return [p[0] + mx * k, p[1] + mz * k];
+  });
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, a = r[i], b = r[j], ao = O[i], bo = O[j];
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.2) continue;
+    addWall(buf, ao, bo, y0, y1, y1, c, 0, 1, 1, 100, 0, N[i][0], N[i][1]);
+    buf.v(a[0], y1, a[1], 0, 1, 0, c); buf.v(bo[0], y1, bo[1], 0, 1, 0, c); buf.v(b[0], y1, b[1], 0, 1, 0, c);
+    buf.v(a[0], y1, a[1], 0, 1, 0, c); buf.v(ao[0], y1, ao[1], 0, 1, 0, c); buf.v(bo[0], y1, bo[1], 0, 1, 0, c);
+    if (under) {
+      buf.v(a[0], y0, a[1], 0, -1, 0, c); buf.v(b[0], y0, b[1], 0, -1, 0, c); buf.v(bo[0], y0, bo[1], 0, -1, 0, c);
+      buf.v(a[0], y0, a[1], 0, -1, 0, c); buf.v(bo[0], y0, bo[1], 0, -1, 0, c); buf.v(ao[0], y0, ao[1], 0, -1, 0, c);
+    }
+  }
+}
+
+// Fasaden som bäst vetter åt ett väderstreck: { a, b, nx, nz, len }
+const DIRS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
+function facade(ring, d) {
+  let r = ring;
+  if (signedArea(r) > 0) r = r.slice().reverse();
+  const want = DIRS[d] || DIRS.south;
+  let best = null;
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 2) continue;
+    const nx = -(b[1] - a[1]) / len, nz = (b[0] - a[0]) / len;
+    const score = (nx * want[0] + nz * want[1]) * Math.min(len, 30);
+    if (!best || score > best.score) best = { a, b, nx, nz, len, score };
+  }
+  return best;
+}
+
+function textTexture(text, bg, fg, w, h) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const g = cv.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `700 ${Math.round(h * 0.62)}px system-ui, Arial, sans-serif`;
+  g.fillText(text, w / 2, h / 2 + h * 0.04);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+let flagTex = null;
+function swedishFlag() {
+  if (flagTex) return flagTex;
+  const cv = document.createElement('canvas');
+  cv.width = 160; cv.height = 100;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#006aa7'; g.fillRect(0, 0, 160, 100);
+  g.fillStyle = '#fecc00'; g.fillRect(50, 0, 20, 100); g.fillRect(0, 40, 160, 20);
+  flagTex = new THREE.CanvasTexture(cv);
+  flagTex.colorSpace = THREE.SRGBColorSpace;
+  return flagTex;
+}
+
+// Skyltar och flaggstänger (få, egna meshar)
+function buildExtras(extras) {
+  const meshes = [];
+  for (const e of extras) {
+    if (e.kind === 'sign') {
+      const { a, b, nx, nz, len } = e.f;
+      const h = e.h, w = Math.min(len * 0.7, h * 0.62 * e.t.length * 0.72 + h);
+      const tex = textTexture(e.t, e.bg || '#1d3d5c', e.fg || '#ffffff', Math.round(256 * w / h), 256);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
+      m.position.set((a[0] + b[0]) / 2 + nx * 0.12, e.y, (a[1] + b[1]) / 2 + nz * 0.12);
+      m.rotation.y = Math.atan2(nx, nz);
+      meshes.push(m);
+    } else if (e.kind === 'flags') {
+      const { a, b, nx, nz } = e.f;
+      const ux = (b[0] - a[0]) / e.f.len, uz = (b[1] - a[1]) / e.f.len;
+      const cx = (a[0] + b[0]) / 2 + nx * 9, cz = (a[1] + b[1]) / 2 + nz * 9;
+      const poleMat = new THREE.MeshLambertMaterial({ color: '#f2f2f2' });
+      const flagMat = new THREE.MeshLambertMaterial({ map: swedishFlag(), side: THREE.DoubleSide });
+      for (let k = 0; k < e.n; k++) {
+        const off = (k - (e.n - 1) / 2) * 5, x = cx + ux * off, z = cz + uz * off;
+        const g0 = Math.max(0, groundAt(x, z));
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 12, 6), poleMat);
+        pole.position.set(x, g0 + 6, z);
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.5), flagMat);
+        flag.position.set(x + ux * 1.25, g0 + 11.1, z + uz * 1.25);
+        flag.rotation.y = Math.atan2(ux, uz) - Math.PI / 2;
+        meshes.push(pole, flag);
+      }
+    }
+  }
+  return meshes;
+}
+
 const UNIT = lin('#8e9196'), UNIT2 = lin('#a7aaae'), BRICK = lin('#8e4231'), SOOT = lin('#4a4b4d');
 
 export function buildBuildings(list) {
   const walls = new Buf(), roofs = new Buf();
-  const colliders = [];
+  const colliders = [], extras = [];
   list.forEach((b, i) => {
+    floorBase = b.g || 0;
     const ring = b.r;
     if (ring.length < 3) return;
     const holes = b.ho || [];
@@ -300,10 +409,25 @@ export function buildBuildings(list) {
     for (const h of holes) emitWalls(walls, h, false, base, eave, null, wc, win, fh);
     emitRoof(roofs, ring, holes, eave, planes, rc);
 
+    // Kulturhus/landmärken: takfotslist, sockel och våningsband
+    if (b.dt) {
+      const trim = lin(b.tc || '#efeae0');
+      const plinth = wc.clone().multiplyScalar(0.55).lerp(lin('#6f6c66'), 0.5);
+      addBand(walls, ring, eave - (planes ? 0.45 : 0.6), eave + (planes ? 0.02 : 0.25), planes ? 0.35 : 0.25, trim);
+      addBand(walls, ring, base - 0.5, base + 0.85, 0.07, plinth, false);
+      if (win !== 2 && eave - base > 7) addBand(walls, ring, base + fh - 0.12, base + fh + 0.1, 0.08, trim);
+    }
+    if (b.sg) {
+      const fc = facade(ring, b.sg.d);
+      const h = Math.min(1.6, Math.max(0.8, (eave - base) * 0.1));
+      if (fc) extras.push({ kind: 'sign', f: fc, t: b.sg.t, bg: b.sg.bg, fg: b.sg.fg, h, y: eave - h * 0.5 - (b.dt ? 0.9 : 0.4) });
+    }
+    if (b.fl) { const fc = facade(ring, b.fl.d); if (fc) extras.push({ kind: 'flags', f: fc, n: b.fl.n || 3 }); }
+
     // Detaljer: takbrädd + aggregat på platta tak, skorstenar på branta
     const A = Math.abs(signedArea(ring));
     const rnd = (k) => (((i + 1) * 2654435761 + k * 40503) >>> 0) % 1000 / 1000;
-    if (!planes && (b.c || eave - base > 7) && A > 60 && ring.length <= 60) {
+    if (!planes && !b.dt && (b.c || eave - base > 7) && A > 60 && ring.length <= 60) {
       addParapet(walls, ring, eave, b.c ? 0.8 : 0.5, wc, rc);
       if (A > 250 && (b.c || rnd(1) < 0.4)) {
         const o = obb(ring);
@@ -330,7 +454,8 @@ export function buildBuildings(list) {
   });
   const wallMesh = new THREE.Mesh(walls.geometry(true), wallMaterial());
   const roofMesh = new THREE.Mesh(roofs.geometry(false), new THREE.MeshLambertMaterial({ vertexColors: true }));
-  return { meshes: [wallMesh, roofMesh], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };
+  floorBase = 0;
+  return { meshes: [wallMesh, roofMesh, ...buildExtras(extras)], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };
 }
 
 function pointInRing(x, z, ring) {

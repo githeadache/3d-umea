@@ -119,9 +119,10 @@ export class Drone {
     this.pos.addScaledVector(this.vel, dt);
 
     let impact = 0;
-    if (this.pos.y < RADIUS) {
+    const floor = (grid.ground ? grid.ground(this.pos.x, this.pos.z) : 0) + RADIUS;
+    if (this.pos.y < floor) {
       impact = Math.max(0, -this.vel.y) / 6;
-      this.pos.y = RADIUS;
+      this.pos.y = floor;
       if (this.vel.y < 0) this.vel.y = 0;
       this.vel.x *= 1 - Math.min(1, dt * 4);
       this.vel.z *= 1 - Math.min(1, dt * 4);
