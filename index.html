@@ -14,6 +14,9 @@
     #art { position: fixed; left: 16px; top: 16px; max-width: 380px; background: rgba(10,18,28,.72); color: #e9f2f8; padding: 12px 16px;
       border-radius: 10px; font: 14px/1.45 system-ui, sans-serif; border-left: 4px solid #ffb347; z-index: 15; }
     #art .art-n { font-weight: 700; font-size: 18px; color: #ffd27a; } #art .art-n span { font-weight: 400; font-size: 14px; color: #cfd8de; }
+    #artphoto { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; z-index: 14; }
+    #artphoto img { max-width: 86vw; max-height: 78vh; border: 6px solid #f4efe4; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+    #artphoto div { margin-top: 8px; color: #fff; font: 12px system-ui, sans-serif; text-shadow: 0 1px 3px #000; }
     #art .art-m { font-weight: 600; } #art .art-k { color: #b9c7cf; } #art .art-d { margin-top: 6px; } #art .art-f { margin-top: 8px; font-size: 11px; color: #9fb0bb; }
     #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; display: none;
       background: radial-gradient(circle, rgba(255,255,255,.95) 0 2px, transparent 2.5px),
@@ -26,6 +29,7 @@
 <body>
   <div id="crosshair"></div>
   <div id="art" hidden></div>
+  <div id="artphoto" hidden></div>
   <div id="status">Laddar Umeå…</div>
   <details id="help" open>
     <summary>Styrning</summary>
@@ -44,6 +48,6 @@
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
     } }
   </script>
-  <script type="module" src="./src/main.js?v=10"></script>
+  <script type="module" src="./src/main.js?v=11"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { LANDMARKS, AREAS } from './landmarks.mjs';
 import { buildTerrain, sampler } from './terrain.mjs';
+import { artPhotos } from './art-photos.mjs';
 import { buildOrtho } from './ortho.mjs';
 
 // Söderut till och med Ön (Vakin, Öbacka), västerut till Volvos fabrik på Böleäng
@@ -695,7 +696,8 @@ out.mills = data.elements.filter((e) => e.type === 'node' && e.tags?.man_made ==
     const type = t.memorial === 'bust' ? 'bust' : t.artwork_type || (t.historic ? t.historic : 'sculpture');
     const d = (t['description:sv'] || t.description || (t.historic && t.inscription ? 'Inskription: ' + t.inscription.replace(/\s*\n\s*/g, ' · ') : '') || '').slice(0, 260);
     art.push({ x: r1(p[0]), z: r1(p[1]), n: t.name, a: t.artist_name || '', y: String(year).slice(0, 4), m: MAT[t.material] || t.material || '',
-      t: TYPE[type] || type, k: type, h: num(t.height) || undefined, alt: t.alt_name || undefined, d: d || undefined });
+      t: TYPE[type] || type, k: type, h: num(t.height) || undefined, alt: t.alt_name || undefined, d: d || undefined,
+      _wc: t.wikimedia_commons || undefined, _wd: t.wikidata || undefined });
   }
   // Konstrundan: närmaste granne från Rådhustorget
   const left = art.slice(), tour = [];
@@ -716,6 +718,8 @@ out.mills = data.elements.filter((e) => e.type === 'node' && e.tags?.man_made ==
     }
   }
   out.art = tour;
+  const nPh = await artPhotos(tour, { cacheDir: new URL('./.cache/', import.meta.url), proj });
+  console.log(`  foton från Wikimedia Commons: ${nPh}`);
   // Fri sikt: inga träd inom 9 m från ett konstverk (Heart of trees har egna träd i modellen)
   const kept = [];
   let removed = 0;

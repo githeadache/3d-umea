@@ -70,9 +70,17 @@ Tryck **K** (höger spak-klick i VR, B/○ på handkontroll, knappen *Konst* på
 Umeås 60 namngivna offentliga konstverk och minnesmärken i OSM (Standing Man, Listen, Plensas Julia och
 Heart of trees, Tony Craggs Line of thoughts, Gormleys Rhysome II, campusets skulpturer …), går ned, kretsar runt
 varje verk och visar namn, konstnär, år, material och beskrivning. **N**/**B** = nästa/förra, valfri styrning pausar.
-Ett 20-tal kända verk har förenklade modeller efter beskrivningar (t.ex. Listen – röd puma på stålställning, Grön eld – 9 m gröna glaslågor,
-Skin 4 – 9 m klädnypa, Norra skenet – diagonala stålrör, Standing Man, Heart of trees, DNA, Hoppare, 2 x 3² Cube, Snökontinenter …);
-övriga visas som enkla markörer efter typ och material. Inget är en exakt kopia av verken.
+Ett 30-tal kända verk har egna modeller. 19 av dem är formade och färgsatta efter foton på
+Wikimedia Commons (t.ex. Standing Man i mörkgrå jacka, Grön eld som två vridna glaslågor, Skin 4 på sin
+gräskulle, Norra skenet som ett moln av stålrör på fyra ben, Heart of trees med tre sittande figurer vid
+var sitt träd, 2 x 3² Cube i cortenstål, Döbelnmonumentet, Fontänskulpturen, Delarna och helheten …).
+Övriga visas som enkla markörer efter typ och material. Modellerna är förenklade, inte exakta kopior.
+
+Vid varje verk med foto ställer sig drönaren i ögonhöjd så att verket fyller bilden ungefär som på fotot
+(där fotot har kameraposition står drönaren där fotografen stod). Efter en stund glimmar fotot till över
+vyn – med fotograf och licens – och sedan flyger drönaren vidare. Bilderna laddas direkt från Wikimedia
+Commons (de lagras inte i repot); `scripts/art-photos.mjs` hämtar uppgifterna via OSM-taggarna
+`wikimedia_commons`/`wikidata` och tar bara med fritt licensierade foton (CC/public domain).
 Hela rundan är ~15 km och tar ~40 min.
 
 ## Autopilot

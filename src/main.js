@@ -92,12 +92,13 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=10';
+const DATA_VERSION = '?v=11';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
   course.setGround(gy);
   tour = new ArtTour(c.art, c.grid);
+  tour.attach(camera);
   statusEl.textContent = `Umeå laddat – ${c.stats.buildings} byggnader, ${c.stats.trees} träd`;
   console.log("city stats", JSON.stringify(c.stats));
   setTimeout(() => statusEl.remove(), 2500);
@@ -151,12 +152,14 @@ renderer.xr.addEventListener('sessionstart', () => { startAudio(); audio?.ctx.re
 function updateCamera(dt) {
   const inVR = renderer.xr.isPresenting;
   const k = 1 - Math.exp(-dt * 4);
+  // Vid ett konstverk ser man genom drönarens kamera, som på fotot
+  const mode = tour?.on && tour.phase === 'view' ? 'fpv' : camMode;
   // Smidig gir för kameran så att svängar inte rycker
   let d = drone.yaw - chaseYaw.v;
   d = Math.atan2(Math.sin(d), Math.cos(d));
-  chaseYaw.v += d * (camMode === 'fpv' ? 1 - Math.exp(-dt * 12) : k);
+  chaseYaw.v += d * (mode === 'fpv' ? 1 - Math.exp(-dt * 12) : k);
 
-  if (camMode === 'fpv') {
+  if (mode === 'fpv') {
     // Stabiliserad FPV: horisonten hålls rak i VR (mot åksjuka)
     rig.position.copy(drone.pos);
     rig.position.y += 0.15;
@@ -258,6 +261,7 @@ renderer.setAnimationLoop((time) => {
   if (tour?.on && active) { tour.stop(); course.message = { text: 'Konstrundan pausad – K för att fortsätta', ttl: 3 }; hudTimer = 0; }
   const auto = city && autopilot.tick(dt, active, course.active || tour?.on);
   if (tour?.on) {
+    tour.xr = renderer.xr.isPresenting;
     const want = tour.fly(dt, drone);
     lookPitch += (THREE.MathUtils.clamp(want, -1.2, 0.6) - lookPitch) * Math.min(1, dt * 2);
   } else if (auto) {
