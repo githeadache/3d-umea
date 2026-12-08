@@ -114,6 +114,21 @@ function buildCells(runs, type, y, uvScale) {
   g.computeVertexNormals();
   return g;
 }
+// Gräs: en ruta = 6 × 6 m, grönt med strån och fläckar
+function grassCanvas() {
+  const S = 256, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
+  g.fillStyle = '#5f8f3e'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '70,110,40' : '120,150,70'},0.25)`; g.beginPath(); g.arc(Math.random() * S, Math.random() * S, 10 + Math.random() * 30, 0, 7); g.fill(); }
+  for (let i = 0; i < 5000; i++) { const v = Math.random(); g.fillStyle = v < 0.5 ? 'rgba(40,70,25,0.35)' : 'rgba(150,185,90,0.35)'; g.fillRect(Math.random() * S, Math.random() * S, 1, 2 + Math.random() * 2); }
+  return cv;
+}
+// Hårdgjord gård / öppen stadsmark: grå asfalt med lagningar, en ruta = 6 × 6 m
+function yardCanvas() {
+  const S = 256, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
+  noiseFill(g, S, S, '#7b7a76', 0.14, 4000);
+  for (let i = 0; i < 6; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)'; g.fillRect(Math.random() * S, Math.random() * S, 20 + Math.random() * 60, 15 + Math.random() * 40); }
+  return cv;
+}
 // Trottoar: betongplattor 0,6 m, en ruta = 3 × 3 m
 function slabsCanvas() {
   const S = 256, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
@@ -355,9 +370,11 @@ export async function loadCity(renderer, url, version = '') {
   }
 
   // Med satellitbild syns gräs och skog redan i marken; då ritas bara idrottsplaner
-  const greenPolys = groundTex ? data.green.filter((p) => p.p) : data.green;
-  const greenGeo = buildFlat(greenPolys, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#5f9e4a' : ['#6f9a4f', '#79a457', '#668f4a'][i % 3]));
-  const green = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // Gräsytor och parker ritas alltid med grästextur (satellitbilden är för suddig i staden);
+  // skog syns i satellitbilden
+  const greenPolys = groundTex ? data.green.filter((p) => p.k !== 'wood') : data.green;
+  const greenGeo = buildFlat(greenPolys, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#8fd070' : ['#e6f2dc', '#f2f8e8', '#dbe9cf'][i % 3]), true, () => (v) => [v[0] / 6, v[1] / 6]);
+  const green = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(grassCanvas(), renderer) }));
   group.add(flatMat(green.material, LAYER.green, green));
 
   // Parkeringar: asfalt med vita rutor i två rader längs ytans längsta kant.
@@ -378,6 +395,8 @@ export async function loadCity(renderer, url, version = '') {
     group.add(flatMat(side.material, LAYER.urban, side));
     const torg = new THREE.Mesh(buildCells(data.urban, 2, 0.07, 4), new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(settsCanvas(), renderer) }));
     group.add(flatMat(torg.material, LAYER.urban + 0.5, torg));
+    const yard = new THREE.Mesh(buildCells(data.urban, 3, 0.05, 6), new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(yardCanvas(), renderer) }));
+    group.add(flatMat(yard.material, LAYER.urban - 0.5, yard));
   }
   const parkMesh = new THREE.Mesh(buildFlat(paved.filter((p) => p.k !== 'sq'), 0.1, () => '#ffffff', true, parkUv),
     new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(parkingCanvas(), renderer) }));

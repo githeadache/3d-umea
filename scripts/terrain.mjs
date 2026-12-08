@@ -140,6 +140,39 @@ export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, building
     if (near(i, j, 1)) sm[k] = Math.min(sm[k], 0.5 + sm[k] * 0.3);
     else if (near(i, j, 2)) sm[k] = Math.min(sm[k], 0.5 + sm[k] * 0.7);
   }
+  // Platå i den bebyggda staden: där det står många hus jämnas marken ut kraftigt
+  // (≈ 120 m), så att kvarter och torg ligger plant. Strandbankarna (≤ 3 rutor från
+  // älven) och glest bebyggd mark behåller sin form.
+  {
+    const dens = new Float32Array(nx * nz);
+    for (const r of buildings || []) {
+      let cx = 0, cz = 0; for (const p of r) { cx += p[0]; cz += p[1]; } cx /= r.length; cz /= r.length;
+      const i = Math.round((cx - x0) / STEP), j = Math.round((cz - z0) / STEP);
+      if (i >= 0 && j >= 0 && i < nx && j < nz) dens[j * nx + i]++;
+    }
+    const box = (src, rad, landOnly) => {
+      const out = new Float32Array(nx * nz);
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        let sum = 0, c = 0;
+        for (let b = -rad; b <= rad; b++) for (let q = -rad; q <= rad; q++) {
+          const ii = i + q, jj = j + b; if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue;
+          const k = jj * nx + ii; if (landOnly && sm[k] < 0) continue;
+          sum += src[k]; c++;
+        }
+        out[j * nx + i] = c ? sum / c : src[j * nx + i];
+      }
+      return out;
+    };
+    const d5 = box(dens, 4, false);            // hus per ruta inom ≈ 90 m
+    let flat = box(sm, 4, true); flat = box(flat, 4, true); flat = box(flat, 3, true);
+    let n = 0;
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i; if (sm[k] < 0 || near(i, j, 3)) continue;
+      const w = Math.min(1, Math.max(0, (d5[k] - 0.04) / 0.12));
+      if (w > 0) { sm[k] = sm[k] * (1 - w) + flat[k] * w; n++; }
+    }
+    console.log(`  platå i bebyggd stad: ${n} rutnätspunkter`);
+  }
   const vals = [...sm].filter((v) => v >= 0).sort((a, b) => a - b);
   console.log(`Terräng ${nx}×${nz} à ${STEP} m, älvens yta ${level.toFixed(1)} m ö.h., land över älven: median ${vals[vals.length >> 1].toFixed(1)} m, max ${vals[vals.length - 1].toFixed(1)} m`);
   return { x0, z0, step: STEP, nx, nz, level: Math.round(level * 10) / 10, h: Array.from(sm, (v) => Math.round(v * 10)) };

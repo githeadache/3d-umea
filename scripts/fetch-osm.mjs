@@ -680,22 +680,23 @@ for (const b of out.buildings) {
   for (const g of out.green) if (g.r.some((p) => Math.abs(p[0]) < RAD && Math.abs(p[1]) < RAD)) fill(open(g.r), 2);
   for (const w of out.water) if (w.r.some((p) => Math.abs(p[0]) < RAD && Math.abs(p[1]) < RAD)) fill(open(w.r), 2);
   for (const p of out.paved) if (p.r.some((q) => Math.abs(q[0]) < RAD && Math.abs(q[1]) < RAD)) fill(open(p.r), 2);
-  // avstånd (i celler) till närmaste hus, upp till 3
-  const dist = new Uint8Array(n * n).fill(9);
+  // avstånd (i celler) till närmaste hus i stadskärnan, upp till 15 (30 m)
+  const dist = new Uint8Array(n * n).fill(99);
   // bara hus i stadskärnan får trottoar runt sig
   const core = new Uint8Array(n * n);
   for (const b of out.buildings) if (b.c && Math.hypot(b.r[0][0], b.r[0][1]) < RAD) { const bx = bboxOf(b.r); const [i0, j0] = cell(bx.x0, bx.z0), [i1, j1] = cell(bx.x1, bx.z1); for (let j = Math.max(0, j0); j <= Math.min(n - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(n - 1, i1); i++) if (occ[j * n + i] === 1) core[j * n + i] = 1; }
   for (let k = 0; k < n * n; k++) if (core[k]) dist[k] = 0;
-  for (let pass = 1; pass <= 3; pass++) for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
-    const k = j * n + i; if (dist[k] < 9) continue;
+  for (let pass = 1; pass <= 15; pass++) for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+    const k = j * n + i; if (dist[k] < 99) continue;
     if (dist[k - 1] === pass - 1 || dist[k + 1] === pass - 1 || dist[k - n] === pass - 1 || dist[k + n] === pass - 1) dist[k] = pass;
   }
-  const kind = new Uint8Array(n * n); // 1 trottoar, 2 torg
+  const kind = new Uint8Array(n * n); // 1 trottoar, 2 torg, 3 hårdgjord gård/öppen stadsmark
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i; if (occ[k]) continue;
     const x = -RAD + (i + 0.5) * C, z = -RAD + (j + 0.5) * C;
     if (Math.hypot(x, z) < 75) kind[k] = 2;
     else if (dist[k] <= 3 && Math.hypot(x, z) < RAD - 20) kind[k] = 1;
+    else if (dist[k] <= 15 && Math.hypot(x, z) < RAD - 20) kind[k] = 3;
   }
   out.urban = [];
   for (let j = 0; j < n; j++) for (let i = 0; i < n; ) {

@@ -70,12 +70,15 @@ Husen står på markens medelhöjd i sitt fotavtryck, med sockel ned till lägst
 `scripts/terrain.mjs` tar fram kal mark: husen maskas bort, en morfologisk öppning (≈ 45 m) tar bort
 allt mindre än så, i skog används lägsta punkten inom ≈ 70 m, och resultatet jämnas ut. Ojämnheten i
 centrum mer än halverades jämfört med tidigare. Husens golv läggs över den högsta markpunkten i
-fotavtrycket; i slänter syns en sockel eller suterrängvåningar. (Lantmäteriets laserskannade
+fotavtrycket; i slänter syns en sockel eller suterrängvåningar. Där det står många hus jämnas marken
+ut kraftigt (≈ 120 m) till platåer – medianlutningen i centrum är ca 1 % – medan strandbankarna mot
+älven behåller sin form. (Lantmäteriets laserskannade
 markhöjdmodell vore ännu bättre men kräver inloggning på Geotorget.)
 
 **Torg och trottoarer.** Parkeringar har asfalt med uppmålade platser längs ytans längsta kant, torg
 gatsten. Rådhustorget finns bara som gångvägar i OSM och läggs därför som den öppna ytan inom 75 m från
-torgets mitt. Runt husen i stadskärnan ligger trottoarer av betongplattor (≤ 6 m från fasaden).
+torgets mitt. Runt husen i stadskärnan ligger trottoarer av betongplattor (≤ 6 m från fasaden) och hårdgjord
+stadsmark ut till 30 m. Gräsytor och parker ritas med grästextur (satellitbilden är för suddig i staden).
 Alla mönster ritas i canvas – inga bildfiler.
 
 **Fasader.** Väggshadern ritar fasadmaterial: tegel (förband och fogar), puts (med kvaderrustik i
