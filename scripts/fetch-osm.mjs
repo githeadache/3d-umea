@@ -360,6 +360,9 @@ for (const el of data.elements) {
     if (t.area === 'yes' && t.highway === 'pedestrian') { for (const r of ringsOf(el)) out.paved.push({ r: clipRing(r), k: 'sq' }); continue; }
     const w = roadWidth[t.highway];
     if (!w) continue;
+    // Tunnlar (t.ex. gångtunnlarna under spåren vid stationen) ritas inte på marken;
+    // mynningarna läggs ut efteråt. Passager genom hus (building_passage) ritas som vanligt.
+    if (t.tunnel && t.tunnel !== 'building_passage' && t.tunnel !== 'no') { (out._tunnels ||= []).push({ p: el.geometry.map(proj), w: Math.max(3, w) }); continue; }
     out.roads.push({ p: el.geometry.map(proj), w, k: t.highway, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined });
   } else if (t.railway === 'rail' && el.geometry) {
     out.rail.push({ p: el.geometry.map(proj), b: t.bridge === 'yes' ? 1 : undefined });
@@ -639,6 +642,25 @@ for (const b of out.buildings) {
 { const hi = out.buildings.map((b) => b._hi); hi.sort((a, b) => a - b);
   console.log(`  mark över golvets medelnivå i fotavtryck efter: median ${hi[hi.length >> 1].toFixed(2)} m, 99 % ${hi[Math.floor(hi.length * 0.99)].toFixed(2)} m, max ${hi[hi.length - 1].toFixed(2)} m`);
   for (const b of out.buildings) delete b._hi; }
+// ---------- Tunnelmynningar ----------
+{
+  out.portals = [];
+  const tun = out._tunnels || [];
+  const ends = new Map();
+  const key = (p) => Math.round(p[0] * 2) + ',' + Math.round(p[1] * 2);
+  for (const r of out.roads) for (const p of r.p) ends.set(key(p), true);
+  for (const t of tun) {
+    for (const [i, j] of [[0, 1], [t.p.length - 1, t.p.length - 2]]) {
+      const p = t.p[i], q = t.p[j];
+      if (!ends.has(key(p))) continue;                 // inre ände (tunnel möter tunnel)
+      const ang = Math.atan2(q[0] - p[0], q[1] - p[1]); // riktning in i tunneln
+      if (out.portals.some((o) => Math.hypot(o[0] - p[0], o[1] - p[1]) < 8)) continue; // flera tunnlar möts: en mynning
+      out.portals.push([r1(p[0]), r1(p[1]), Math.round(ang * 100), Math.round(t.w * 10)]);
+    }
+  }
+  delete out._tunnels;
+  console.log(`Tunnlar: ${tun.length}, mynningar: ${out.portals.length}`);
+}
 // ---------- Hotellskyltar ----------
 {
   let n = 0;

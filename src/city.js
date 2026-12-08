@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildBuildings, BuildingGrid } from './buildings.js';
 import { buildTrees } from './trees.js';
-import { buildLamps, buildCars, buildCabs, buildMills } from './props.js';
+import { buildLamps, buildCars, buildCabs, buildMills, buildPortals } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
 import { setTerrain, groundAt, terrainGeometry, hasTerrain, groundUv } from './terrain.js';
@@ -93,7 +93,55 @@ function settsCanvas() {
   return cv;
 }
 
-// Stadsmark i centrum: rader på 2 m-rutnätet [x0, z, x1, typ], draperade på terrängen
+// Stadsmark i centrum (trottoar, torg, hårdgjord gård) som en mjuk mask: raderna på
+// 2 m-rutnätet ritas i en canvas (en färgkanal per typ), suddas lite och läses
+// bilinjärt i shadern – kanterna blir jämna i stället för trappstegade.
+function buildUrban(runs, renderer) {
+  const RAD = 950, C = 2, N = (RAD * 2) / C;
+  const cv = Object.assign(document.createElement('canvas'), { width: N, height: N }), g = cv.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, N, N);
+  g.globalCompositeOperation = 'lighter';
+  const COL = { 1: '#ff0000', 2: '#00ff00', 3: '#0000ff' };
+  const cover = new Set();
+  for (let k = 0; k < runs.length; k += 4) {
+    const x0 = runs[k], z = runs[k + 1], x1 = runs[k + 2], t = runs[k + 3];
+    g.fillStyle = COL[t]; g.fillRect((x0 + RAD) / C, (z + RAD) / C, (x1 - x0) / C, 1);
+    for (let x = Math.floor(x0 / 10); x <= Math.floor(x1 / 10); x++) cover.add(x + ',' + Math.floor(z / 10));
+  }
+  const cv2 = Object.assign(document.createElement('canvas'), { width: N, height: N }), g2 = cv2.getContext('2d');
+  g2.filter = 'blur(0.8px)'; g2.drawImage(cv, 0, 0);
+  const mask = new THREE.CanvasTexture(cv2);
+  mask.flipY = false; mask.generateMipmaps = false; mask.minFilter = mask.magFilter = THREE.LinearFilter;
+  // Draperat rutnät (10 m) bara där det finns stadsmark (+ en ruta runt om)
+  const pos = [], quads = new Set();
+  for (const c of cover) { const [i, j] = c.split(',').map(Number); for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) quads.add((i + a) + ',' + (j + b)); }
+  for (const c of quads) {
+    const [i, j] = c.split(',').map(Number), x0 = i * 10, z0 = j * 10, x1 = x0 + 10, z1 = z0 + 10;
+    for (const [x, z] of [[x0, z0], [x0, z1], [x1, z1], [x0, z0], [x1, z1], [x1, z0]]) pos.push(x, gy(x, z) + 0.06, z);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshLambertMaterial({ transparent: true });
+  const uni = { uMask: { value: mask }, uSlabs: { value: tex(slabsCanvas(), renderer) }, uSetts: { value: tex(settsCanvas(), renderer) }, uYard: { value: tex(yardCanvas(), renderer) } };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vXZ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvXZ = position.xz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vXZ;\nuniform sampler2D uMask, uSlabs, uSetts, uYard;')
+      .replace('#include <map_fragment>', `
+        vec4 mk = texture2D(uMask, (vXZ + ${RAD.toFixed(1)}) / ${(RAD * 2).toFixed(1)});
+        float a1 = smoothstep(0.3, 0.6, mk.r), a2 = smoothstep(0.3, 0.6, mk.g), a3 = smoothstep(0.3, 0.6, mk.b);
+        vec3 col = texture2D(uYard, vXZ / 6.0).rgb;
+        col = mix(col, texture2D(uSlabs, vXZ / 3.0).rgb, a1);
+        col = mix(col, texture2D(uSetts, vXZ / 4.0).rgb, a2);
+        diffuseColor.rgb *= col;
+        diffuseColor.a *= max(max(a1, a2), a3);
+      `);
+  };
+  return new THREE.Mesh(geo, mat);
+}
+// (äldre) rader som separata rutor
 function buildCells(runs, type, y, uvScale) {
   const pos = [], uv = [], col = [];
   for (let k = 0; k < runs.length; k += 4) {
@@ -117,9 +165,9 @@ function buildCells(runs, type, y, uvScale) {
 // Gräs: en ruta = 6 × 6 m, grönt med strån och fläckar
 function grassCanvas() {
   const S = 256, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
-  g.fillStyle = '#5f8f3e'; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '70,110,40' : '120,150,70'},0.25)`; g.beginPath(); g.arc(Math.random() * S, Math.random() * S, 10 + Math.random() * 30, 0, 7); g.fill(); }
-  for (let i = 0; i < 5000; i++) { const v = Math.random(); g.fillStyle = v < 0.5 ? 'rgba(40,70,25,0.35)' : 'rgba(150,185,90,0.35)'; g.fillRect(Math.random() * S, Math.random() * S, 1, 2 + Math.random() * 2); }
+  g.fillStyle = '#62804c'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '78,100,58' : '120,138,88'},0.25)`; g.beginPath(); g.arc(Math.random() * S, Math.random() * S, 10 + Math.random() * 30, 0, 7); g.fill(); }
+  for (let i = 0; i < 5000; i++) { const v = Math.random(); g.fillStyle = v < 0.5 ? 'rgba(48,66,36,0.35)' : 'rgba(150,165,110,0.3)'; g.fillRect(Math.random() * S, Math.random() * S, 1, 2 + Math.random() * 2); }
   return cv;
 }
 // Hårdgjord gård / öppen stadsmark: grå asfalt med lagningar, en ruta = 6 × 6 m
@@ -373,7 +421,7 @@ export async function loadCity(renderer, url, version = '') {
   // Gräsytor och parker ritas alltid med grästextur (satellitbilden är för suddig i staden);
   // skog syns i satellitbilden
   const greenPolys = groundTex ? data.green.filter((p) => p.k !== 'wood') : data.green;
-  const greenGeo = buildFlat(greenPolys, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#8fd070' : ['#e6f2dc', '#f2f8e8', '#dbe9cf'][i % 3]), true, () => (v) => [v[0] / 6, v[1] / 6]);
+  const greenGeo = buildFlat(greenPolys, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#9cc27f' : ['#d8ddd0', '#e2e5da', '#d0d6c8'][i % 3]), true, () => (v) => [v[0] / 6, v[1] / 6]);
   const green = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(grassCanvas(), renderer) }));
   group.add(flatMat(green.material, LAYER.green, green));
 
@@ -391,12 +439,8 @@ export async function loadCity(renderer, url, version = '') {
   };
   const squareUv = () => (v) => [v[0] / 4, v[1] / 4];
   if (data.urban?.length) {
-    const side = new THREE.Mesh(buildCells(data.urban, 1, 0.06, 3), new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(slabsCanvas(), renderer) }));
-    group.add(flatMat(side.material, LAYER.urban, side));
-    const torg = new THREE.Mesh(buildCells(data.urban, 2, 0.07, 4), new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(settsCanvas(), renderer) }));
-    group.add(flatMat(torg.material, LAYER.urban + 0.5, torg));
-    const yard = new THREE.Mesh(buildCells(data.urban, 3, 0.05, 6), new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(yardCanvas(), renderer) }));
-    group.add(flatMat(yard.material, LAYER.urban - 0.5, yard));
+    const u = buildUrban(data.urban, renderer);
+    group.add(flatMat(u.material, LAYER.urban, u));
   }
   const parkMesh = new THREE.Mesh(buildFlat(paved.filter((p) => p.k !== 'sq'), 0.1, () => '#ffffff', true, parkUv),
     new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(parkingCanvas(), renderer) }));
@@ -472,6 +516,8 @@ export async function loadCity(renderer, url, version = '') {
 
   const boats = buildBoats(data.boats || [], data.piers || []);
   for (const m of boats.meshes) group.add(m);
+  const portals = buildPortals(data.portals);
+  for (const m of portals.meshes) group.add(m);
   const cabs = buildCabs(data.cabs), mills = buildMills(data.mills);
   for (const m of [...cabs.meshes, ...mills.meshes]) group.add(m);
   const art = buildArt(data.art || []);

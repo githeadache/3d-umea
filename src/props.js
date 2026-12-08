@@ -113,3 +113,26 @@ export function buildMills(flat = []) {
   }
   return { meshes, rotors, update: (t) => rotors.forEach((r) => (r.rotation.z = -t * 0.6)), count: rotors.length, tris: 0 };
 }
+
+// Tunnelmynningar (gång- och vägtunnlar): betongram med mörk öppning, ett kort
+// tak in över tunneln och vingmurar längs nedfarten. [x, z, riktning*100, bredd*10]
+export function buildPortals(flat = []) {
+  if (!flat.length) return { meshes: [], count: 0, tris: 0 };
+  const geos = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const box = (w, h, d, x, y, z, hex) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
+  for (const [x, z, a100, w10] of flat) {
+    const W = Math.min(14, w10 / 10 + 1.2), H = 3.2, y = gy(x, z);
+    const parts = [
+      box(0.5, H, 0.6, -W / 2, H / 2 - 0.4, 0, '#b8b4ab'), box(0.5, H, 0.6, W / 2, H / 2 - 0.4, 0, '#b8b4ab'),
+      box(W + 0.5, 0.7, 0.6, 0, H - 0.05, 0, '#c4c0b7'),
+      box(W - 0.5, H - 0.6, 0.2, 0, (H - 0.6) / 2 - 0.4, 0.45, '#121314'),          // mörk öppning
+      box(W + 1.2, 0.5, 4, 0, H + 0.05, 2.3, '#a9a59c'),                            // tak in över tunneln
+      box(0.3, 1.3, 5, -W / 2 - 0.1, 0.25, -2.5, '#b8b4ab'), box(0.3, 1.3, 5, W / 2 + 0.1, 0.25, -2.5, '#b8b4ab'), // vingmurar
+    ];
+    m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, a100 / 100), new THREE.Vector3(1, 1, 1));
+    for (const g of parts) { g.applyMatrix4(m); geos.push(g); }
+  }
+  const geo = merge(geos);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  return { meshes: [mesh], count: flat.length, tris: triCount(geo) };
+}

@@ -79,7 +79,9 @@ markhöjdmodell vore ännu bättre men kräver inloggning på Geotorget.)
 gatsten. Rådhustorget finns bara som gångvägar i OSM och läggs därför som den öppna ytan inom 75 m från
 torgets mitt. Runt husen i stadskärnan ligger trottoarer av betongplattor (≤ 6 m från fasaden) och hårdgjord
 stadsmark ut till 30 m. Gräsytor och parker ritas med grästextur (satellitbilden är för suddig i staden).
-Alla mönster ritas i canvas – inga bildfiler.
+Stadsmarken ritas med en mjuk mask (2 m-rutnät, suddat och bilinjärt läst i shadern) så att kanterna
+blir jämna. Tunnlar (OSM `tunnel=yes`, t.ex. gångtunnlarna under spåren vid stationen) ritas inte på
+marken; där de går ned står en mynning av betong. Alla mönster ritas i canvas – inga bildfiler.
 
 **Fasader.** Väggshadern ritar fasadmaterial: tegel (förband och fogar), puts (med kvaderrustik i
 bottenvåningen), huggen sten, plåtfalsar, betongelement och liggande träpanel. Materialet tas från
