@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Drönare över Umeå – VR</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d3e6; font-family: system-ui, sans-serif; }
+    #status { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(10,18,28,.7); color: #e9f2f8; padding: 8px 16px; border-radius: 8px; font-size: 14px; }
+    #help { position: fixed; left: 16px; bottom: 16px; background: rgba(10,18,28,.6); color: #e9f2f8; padding: 12px 16px; border-radius: 10px; font-size: 13px; line-height: 1.6; max-width: 340px; }
+    #help b { color: #ffb347; }
+    #help summary { cursor: pointer; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div id="status">Laddar Umeå…</div>
+  <details id="help" open>
+    <summary>Styrning</summary>
+    <div><b>Quest (mode 2):</b> vänster spak = gas + gir, höger spak = framåt/bakåt + sidled. Avtryckare = sportläge. A/X = byt kamera, B/Y = återställ.</div>
+    <div><b>Tangentbord:</b> W/S gas, A/D gir, pilar = flyg, Shift = sport, C = kamera, R = återställ.</div>
+    <div><b>Handkontroll:</b> som Quest, Y/△ = kamera.</div>
+    <div><b>Ringbanan:</b> följ den orange ringen och pilen – 15 ringar från Rådhustorget, under broarna och tillbaka. Tiden startar vid första ringen.</div>
+  </details>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+    } }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

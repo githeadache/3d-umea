@@ -1,0 +1,250 @@
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { loadCity } from './city.js';
+import { Drone, createDroneModel } from './drone.js';
+import { Input } from './input.js';
+import { Course } from './course.js';
+
+const SPAWN = { x: 0, y: 35, z: 0, yaw: Math.PI }; // över Rådhustorget, nosen mot älven
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local');
+renderer.xr.setFoveation?.(1);
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+const SKY = new THREE.Color('#b9d3e6');
+scene.background = SKY;
+scene.fog = new THREE.Fog(SKY, 400, 2600);
+
+scene.add(new THREE.HemisphereLight('#dfeeff', '#6b6a55', 1.6));
+const sun = new THREE.DirectionalLight('#fff4e0', 2.2);
+sun.position.set(-0.5, 0.8, 0.6);
+scene.add(sun);
+
+// Himmelskupol med gradient (följer kameran)
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(3000, 24, 12),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color('#4f86c6') }, horizon: { value: SKY } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float h = clamp(normalize(vP).y * 2.2, 0.0, 1.0); gl_FragColor = vec4(mix(horizon, top, h), 1.0); }',
+  }),
+);
+skyDome.renderOrder = -1;
+scene.add(skyDome);
+
+// Spelarens rigg: följer drönaren. Kameran är barn så att VR-huvudet rör sig fritt i riggen.
+const rig = new THREE.Group();
+const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.1, 4000);
+rig.add(camera);
+scene.add(rig);
+
+const drone = new Drone();
+const model = createDroneModel();
+scene.add(model);
+const input = new Input(renderer);
+
+// HUD: kroppslåst panel nedanför synfältet
+const hudCanvas = document.createElement('canvas');
+hudCanvas.width = 512; hudCanvas.height = 230;
+const hudCtx = hudCanvas.getContext('2d');
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+hudTex.colorSpace = THREE.SRGBColorSpace;
+const hud = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.64, 0.2875),
+  new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false, fog: false }),
+);
+hud.renderOrder = 999;
+hud.position.set(0, -0.42, -1.0);
+hud.rotation.x = -0.45;
+rig.add(hud);
+
+// Pil som pekar mot nästa ring
+const arrow = new THREE.Group();
+const arrowMat = new THREE.MeshBasicMaterial({ color: '#ffb347', depthTest: false, fog: false, transparent: true, opacity: 0.9 });
+const arrowHead = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.1, 10).rotateX(Math.PI / 2).translate(0, 0, 0.05), arrowMat);
+const arrowTail = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.08, 6).rotateX(Math.PI / 2).translate(0, 0, -0.04), arrowMat);
+arrowHead.renderOrder = arrowTail.renderOrder = 998;
+arrow.add(arrowHead, arrowTail);
+arrow.position.set(0, -0.12, -0.7);
+rig.add(arrow);
+const course = new Course(scene);
+
+const CAM_MODES = ['fpv', 'chase'];
+let camMode = 'chase';
+const chaseYaw = { v: SPAWN.yaw };
+
+let city = null;
+const statusEl = document.getElementById('status');
+
+loadCity(renderer, new URL('../data/umea.json', import.meta.url)).then((c) => {
+  city = c;
+  scene.add(c.group);
+  statusEl.textContent = `Umeå laddat – ${c.stats.buildings} byggnader`;
+  setTimeout(() => statusEl.remove(), 2500);
+  resetDrone();
+}).catch((e) => {
+  statusEl.textContent = 'Kunde inte ladda kartan: ' + e.message;
+  console.error(e);
+});
+
+function resetDrone() {
+  drone.reset(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN.yaw);
+  chaseYaw.v = SPAWN.yaw;
+  course.reset();
+}
+
+// Rotorljud (startar vid första interaktion, krävs av webbläsaren)
+let audio = null;
+function startAudio() {
+  if (audio) return;
+  const ctx = new AudioContext();
+  const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+  const osc2 = ctx.createOscillator(); osc2.type = 'square';
+  const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 900;
+  const gain = ctx.createGain(); gain.gain.value = 0.05;
+  osc.connect(filter); osc2.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+  osc.start(); osc2.start();
+  audio = { ctx, osc, osc2, gain };
+}
+function chime(final) {
+  if (!audio) return;
+  const { ctx } = audio;
+  const notes = final ? [660, 880, 1320] : [880, 1320];
+  notes.forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.value = f;
+    const t = ctx.currentTime + i * 0.09;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + (final ? 0.6 : 0.3));
+    o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.7);
+  });
+}
+addEventListener('keydown', () => document.getElementById('help')?.removeAttribute('open'), { once: true });
+addEventListener('pointerdown', startAudio);
+addEventListener('keydown', startAudio);
+renderer.xr.addEventListener('sessionstart', () => { startAudio(); audio?.ctx.resume(); });
+
+function updateCamera(dt) {
+  const inVR = renderer.xr.isPresenting;
+  const k = 1 - Math.exp(-dt * 4);
+  // Smidig gir för kameran så att svängar inte rycker
+  let d = drone.yaw - chaseYaw.v;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  chaseYaw.v += d * (camMode === 'fpv' ? 1 - Math.exp(-dt * 12) : k);
+
+  if (camMode === 'fpv') {
+    // Stabiliserad FPV: horisonten hålls rak i VR (mot åksjuka)
+    rig.position.copy(drone.pos);
+    rig.position.y += 0.15;
+    rig.rotation.set(0, chaseYaw.v, 0);
+    model.visible = false;
+    camera.rotation.x = inVR ? camera.rotation.x : -0.05;
+  } else {
+    const back = 5.5, up = 1.8;
+    const target = new THREE.Vector3(
+      drone.pos.x + Math.sin(chaseYaw.v) * back,
+      drone.pos.y + up,
+      drone.pos.z + Math.cos(chaseYaw.v) * back,
+    );
+    rig.position.lerp(target, 1 - Math.exp(-dt * 8));
+    rig.rotation.set(0, chaseYaw.v, 0);
+    model.visible = true;
+    if (!inVR) camera.rotation.x = -0.22;
+  }
+  skyDome.position.copy(rig.position);
+}
+
+const _tmp = new THREE.Vector3();
+function updateArrow() {
+  arrow.visible = course.finished == null;
+  if (!arrow.visible) return;
+  // Pilen sitter i riggen; räkna om ringens läge till riggens koordinater
+  rig.updateMatrixWorld();
+  arrow.lookAt(course.current.center);
+  const d = _tmp.copy(course.current.center).sub(drone.pos).length();
+  arrowMat.opacity = d < 25 ? 0.25 : 0.9;
+}
+
+let hudTimer = 0;
+function drawHud() {
+  const g = hudCtx;
+  g.clearRect(0, 0, 512, 230);
+  g.fillStyle = 'rgba(10,18,28,0.55)';
+  g.beginPath(); g.roundRect(4, 4, 504, 222, 22); g.fill();
+  g.fillStyle = '#e9f2f8';
+  g.font = '600 44px system-ui, sans-serif';
+  g.textBaseline = 'middle';
+  const kmh = Math.round(drone.speed * 3.6);
+  g.fillText(`${kmh} km/h`, 26, 58);
+  g.fillText(`${Math.round(drone.pos.y)} m`, 280, 58);
+  g.font = '500 26px system-ui, sans-serif';
+  g.fillStyle = input.state.sport ? '#ffb347' : '#9fc4dd';
+  g.fillText(input.state.sport ? 'SPORT' : 'NORMAL', 26, 118);
+  g.fillStyle = '#9fc4dd';
+  g.fillText(camMode === 'fpv' ? 'FPV' : 'TREDJE PERSON', 160, 118);
+  const heading = ((-drone.yaw * 180) / Math.PI) % 360;
+  const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SV', 'V', 'NV'];
+  g.fillText(dirs[Math.round(((heading + 360) % 360) / 45) % 8], 420, 118);
+  g.fillStyle = 'rgba(255,255,255,0.15)';
+  g.fillRect(26, 148, 460, 2);
+  const msg = course.message;
+  g.font = msg ? '700 28px system-ui, sans-serif' : '500 22px system-ui, sans-serif';
+  g.fillStyle = msg ? '#ffd27a' : '#e9f2f8';
+  g.fillText(msg ? msg.text : course.status(), 26, 188, 460);
+  hudTex.needsUpdate = true;
+}
+
+window.__sim = { drone, course, get camMode() { return camMode; } };
+
+const timer = new THREE.Timer();
+renderer.setAnimationLoop((time) => {
+  timer.update(time);
+  const dt = Math.min(timer.getDelta(), 0.05);
+  hud.position.y = renderer.xr.isPresenting ? -0.42 : -0.6;
+  const inp = input.poll();
+  if (input.pressed.has('camera')) camMode = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
+  if (input.pressed.has('reset')) resetDrone();
+
+  if (city) {
+    // Fysiken i delsteg så att snabba flygningar inte går igenom väggar
+    const steps = Math.ceil(dt / (1 / 120));
+    let impact = 0;
+    const prev = new THREE.Vector3();
+    for (let i = 0; i < steps; i++) {
+      prev.copy(drone.pos);
+      impact = Math.max(impact, drone.update(dt / steps, inp, city.grid));
+      const res = course.check(prev, drone.pos);
+      if (res) { chime(res === 'finish'); input.rumble(res === 'finish' ? 1 : 0.4); hudTimer = 0; }
+    }
+    if (impact > 0.15) input.rumble(Math.min(1, impact));
+  }
+  drone.applyToModel(model, dt);
+  course.update(dt);
+  updateCamera(dt);
+  updateArrow();
+
+  if (audio) {
+    const t = audio.ctx.currentTime;
+    const f = 140 + inp.throttle * 40 + drone.speed * 3;
+    audio.osc.frequency.setTargetAtTime(f, t, 0.08);
+    audio.osc2.frequency.setTargetAtTime(f * 1.51, t, 0.08);
+  }
+
+  hudTimer -= dt;
+  if (hudTimer <= 0) { drawHud(); hudTimer = 0.15; }
+  renderer.render(scene, camera);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
