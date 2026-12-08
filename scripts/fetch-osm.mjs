@@ -688,6 +688,16 @@ out.mills = data.elements.filter((e) => e.type === 'node' && e.tags?.man_made ==
     }
   }
   out.art = tour;
+  // Fri sikt: inga träd inom 9 m från ett konstverk (Heart of trees har egna träd i modellen)
+  const kept = [];
+  let removed = 0;
+  for (let i = 0; i < out.trees.length; i += 4) {
+    const x = out.trees[i], z = out.trees[i + 1];
+    if (tour.some((t) => Math.hypot(t.x - x, t.z - z) < (t.n === 'Heart of trees' ? 6 : 9))) { removed++; continue; }
+    kept.push(out.trees[i], out.trees[i + 1], out.trees[i + 2], out.trees[i + 3]);
+  }
+  out.trees = kept;
+  console.log(`  träd borttagna vid konstverk: ${removed}`);
   let L = 0; for (let i = 1; i < tour.length; i++) L += Math.hypot(tour[i].x - tour[i - 1].x, tour[i].z - tour[i - 1].z);
   console.log(`Konstverk ${tour.length}, konstrunda ${(L / 1000).toFixed(1)} km`);
 }

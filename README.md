@@ -70,7 +70,9 @@ Tryck **K** (höger spak-klick i VR, B/○ på handkontroll, knappen *Konst* på
 Umeås 60 namngivna offentliga konstverk och minnesmärken i OSM (Standing Man, Listen, Plensas Julia och
 Heart of trees, Tony Craggs Line of thoughts, Gormleys Rhysome II, campusets skulpturer …), går ned, kretsar runt
 varje verk och visar namn, konstnär, år, material och beskrivning. **N**/**B** = nästa/förra, valfri styrning pausar.
-Verken visas som enkla markörer (sockel + form efter typ och material), inte som kopior av konstverken.
+Ett 20-tal kända verk har förenklade modeller efter beskrivningar (t.ex. Listen – röd puma på stålställning, Grön eld – 9 m gröna glaslågor,
+Skin 4 – 9 m klädnypa, Norra skenet – diagonala stålrör, Standing Man, Heart of trees, DNA, Hoppare, 2 x 3² Cube, Snökontinenter …);
+övriga visas som enkla markörer efter typ och material. Inget är en exakt kopia av verken.
 Hela rundan är ~15 km och tar ~40 min.
 
 ## Autopilot
