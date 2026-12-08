@@ -1,11 +1,13 @@
 // Terräng ur öppna höjddata (AWS Terrain Tiles, Terrarium-format, zoom 14 ≈ 4 m/pixel).
+// Norr om 60° är källan en ytmodell (hus och trädkronor ingår). Kal mark tas fram med
+// husmask + morfologisk öppning (≈ 45 m), lägsta punkt i skog (≈ 70 m) och utjämning.
 // Resultatet är ett rutnät med höjder i decimeter relativt älvens vattenyta.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 
 const Z = 14, STEP = 20;
 
-export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir }) {
+export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, buildings, woods }) {
   await mkdir(cacheDir, { recursive: true });
   const R = 6378137;
   const kx = (Math.PI / 180) * R * Math.cos((ORIGIN.lat * Math.PI) / 180), kz = (Math.PI / 180) * R;
@@ -26,27 +28,85 @@ export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir }) {
     return png;
   }
   const n = 2 ** Z;
-  async function raw(x, z) {
-    const lon = ORIGIN.lon + x / kx, lat = ORIGIN.lat - z / kz;
-    const fx = ((lon + 180) / 360) * n * 256;
-    const r = (lat * Math.PI) / 180;
-    const fy = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * 256;
-    // Lägsta värdet i 5×5 pixlar (≈ 20 m): höjddatan är en ytmodell med träd och
-    // hus, minimum ligger närmare den kala marken
-    let s = Infinity;
-    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-      const px = Math.floor(fx) + dx, py = Math.floor(fy) + dy;
-      const t = await tile(Math.floor(px / 256), Math.floor(py / 256));
-      const i = (((py % 256) + 256) % 256 * 256 + (((px % 256) + 256) % 256)) * 4;
-      s = Math.min(s, t.data[i] * 256 + t.data[i + 1] + t.data[i + 2] / 256 - 32768);
-    }
-    return s;
+  // ---- Rastret i pixlar (≈ 4 m) över hela området ----
+  const toPx = (x, z) => {
+    const lon = ORIGIN.lon + x / kx, lat = ORIGIN.lat - z / kz, r = (lat * Math.PI) / 180;
+    return [((lon + 180) / 360) * n * 256, ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * 256];
+  };
+  const M = 400; // marginal (m) så att filtren har data vid kanten
+  const [pa, pb] = toPx(LIM.x0 - M, LIM.z0 - M), [pc, pd] = toPx(LIM.x1 + M, LIM.z1 + M);
+  const PX0 = Math.floor(pa), PY0 = Math.floor(pb), PW = Math.ceil(pc) - PX0, PH = Math.ceil(pd) - PY0;
+  const D = new Float32Array(PW * PH);
+  for (let py = 0; py < PH; py++) for (let px = 0; px < PW; px++) {
+    const gx = PX0 + px, gy = PY0 + py, t = await tile(Math.floor(gx / 256), Math.floor(gy / 256));
+    const i = ((gy % 256) * 256 + (gx % 256)) * 4;
+    D[py * PW + px] = t.data[i] * 256 + t.data[i + 1] + t.data[i + 2] / 256 - 32768;
   }
-
+  // Pixel → meter (lokalt nära linjärt)
+  const [qx0, qz0] = toPx(0, 0), [qx1, qz1] = toPx(1000, 1000);
+  const mPerPx = 1000 / (qx1 - qx0), mPerPy = 1000 / (qz1 - qz0);
+  const pxToXZ = (px, py) => [(PX0 + px + 0.5 - qx0) * mPerPx, (PY0 + py + 0.5 - qz0) * mPerPy];
+  const rasterize = (rings, cb) => {
+    for (const r of rings) {
+      let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+      for (const p of r) { const [u, v] = toPx(p[0], p[1]); a = Math.min(a, u); b = Math.min(b, v); c = Math.max(c, u); d = Math.max(d, v); }
+      for (let py = Math.max(0, Math.floor(b - PY0)); py <= Math.min(PH - 1, Math.ceil(d - PY0)); py++)
+        for (let px = Math.max(0, Math.floor(a - PX0)); px <= Math.min(PW - 1, Math.ceil(c - PX0)); px++) {
+          const [x, z] = pxToXZ(px, py); if (pip(x, z, r)) cb(py * PW + px);
+        }
+    }
+  };
+  // 1) Hus maskas bort (de är inte mark)
+  const mask = new Uint8Array(PW * PH);
+  rasterize((buildings || []).map((b) => b.map((p) => p)), (k) => { mask[k] = 1; });
+  const wood = new Uint8Array(PW * PH);
+  rasterize(woods || [], (k) => { wood[k] = 1; });
+  // Separabelt min/max-filter (kvadratiskt fönster), maskade pixlar hoppas över
+  const filt = (src, rad, isMin, m) => {
+    const tmp = new Float32Array(PW * PH), out = new Float32Array(PW * PH), op = isMin ? Math.min : Math.max, init = isMin ? Infinity : -Infinity;
+    for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+      let v = init; for (let d = -rad; d <= rad; d++) { const xx = x + d; if (xx < 0 || xx >= PW) continue; const k = y * PW + xx; if (m && m[k]) continue; v = op(v, src[k]); }
+      tmp[y * PW + x] = v;
+    }
+    for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+      let v = init; for (let d = -rad; d <= rad; d++) { const yy = y + d; if (yy < 0 || yy >= PH) continue; const t = tmp[yy * PW + x]; if (Number.isFinite(t)) v = op(v, t); }
+      out[y * PW + x] = v;
+    }
+    return out;
+  };
+  // 2) Morfologisk öppning (min sedan max, ≈ 45 m): tar bort hus, träd och annat
+  //    som är mindre än fönstret men behåller backar och terrasser
+  const R1 = Math.round(22 / Math.abs(mPerPx));
+  const ero = filt(D, R1, true, mask);
+  const open = filt(ero, R1, false, null);
+  // 3) I skog räcker inte det (sammanhängande kronor): lägsta punkten inom ≈ 70 m
+  const R2 = Math.round(35 / Math.abs(mPerPx));
+  const ero2 = filt(D, R2, true, mask);
+  const G = new Float32Array(PW * PH);
+  for (let k = 0; k < G.length; k++) {
+    let v = wood[k] ? Math.min(open[k], ero2[k] + 1) : open[k];
+    G[k] = Number.isFinite(v) ? v : NaN;
+  }
+  // 4) Rutnätet: medel av pixlarna i varje 20 m-ruta
   const x0 = Math.floor(LIM.x0 / STEP) * STEP, z0 = Math.floor(LIM.z0 / STEP) * STEP;
   const nx = Math.ceil((LIM.x1 - x0) / STEP) + 1, nz = Math.ceil((LIM.z1 - z0) / STEP) + 1;
   const H = new Float32Array(nx * nz);
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) H[j * nx + i] = await raw(x0 + i * STEP, z0 + j * STEP);
+  const hw = Math.max(1, Math.round(STEP / 2 / Math.abs(mPerPx)));
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const [u, v] = toPx(x0 + i * STEP, z0 + j * STEP), cx = Math.floor(u - PX0), cy = Math.floor(v - PY0);
+    let s = 0, c = 0;
+    for (let dy = -hw; dy <= hw; dy++) for (let dx = -hw; dx <= hw; dx++) { const g = G[(cy + dy) * PW + cx + dx]; if (Number.isFinite(g)) { s += g; c++; } }
+    H[j * nx + i] = c ? s / c : NaN;
+  }
+  // Hål (inne i mycket stora hus) fylls inifrån kanterna
+  for (let pass = 0, left = 1; left && pass < 200; pass++) {
+    left = 0;
+    for (let k = 0; k < H.length; k++) if (Number.isNaN(H[k])) {
+      const i = k % nx; let s = 0, c = 0;
+      for (const kk of [k - 1, k + 1, k - nx, k + nx]) { if (kk < 0 || kk >= H.length || (kk === k - 1 && i === 0) || (kk === k + 1 && i === nx - 1)) continue; if (!Number.isNaN(H[kk])) { s += H[kk]; c++; } }
+      if (c) H[k] = s / c; else left++;
+    }
+  }
 
   // Älvens yta: median av punkter i det största vattnet
   const big = water.slice().sort((a, b) => b.A - a.A);
@@ -63,15 +123,15 @@ export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir }) {
     const x = x0 + i * STEP, z = z0 + j * STEP;
     rel[j * nx + i] = inRiver(x, z) ? -2 : Math.max(0.4, H[j * nx + i] - level);
   }
-  // Mjuka upp land (inte älven) en gång så att ytor kan draperas utan att skära
-  const sm = rel.slice();
-  for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) {
+  // Mjuka upp land (inte älven) två gånger så att ytor kan draperas utan att skära
+  let sm = rel.slice();
+  for (let pass = 0; pass < 2; pass++) { const src = sm.slice(); for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) {
     const k = j * nx + i;
     if (rel[k] < 0) continue;
     let s = 0, c = 0;
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const v = rel[k + dj * nx + di]; if (v >= 0) { s += v; c++; } }
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const v = src[k + dj * nx + di]; if (v >= 0) { s += v; c++; } }
     sm[k] = s / c;
-  }
+  } }
   // Strandkant: rutpunkter på land inom 2 rutor från älven sänks mot vattnet
   const near = (i, j, d) => { for (let b = -d; b <= d; b++) for (let a = -d; a <= d; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && jj >= 0 && ii < nx && jj < nz && rel[jj * nx + ii] < 0) return true; } return false; };
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {

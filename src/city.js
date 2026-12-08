@@ -58,8 +58,78 @@ function signedArea(r) {
 }
 
 // Platta polygoner (vatten, grönytor)
-function buildFlat(polys, y, colorOf, drape = true) {
-  const pos = [], colr = [];
+// ---- Marktexturer (ritas i canvas, inga bildfiler) ----
+function tex(cv, renderer) {
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return t;
+}
+const noiseFill = (g, w, h, base, amp, n) => {
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < n; i++) { const v = (Math.random() - 0.5) * amp; g.fillStyle = v > 0 ? `rgba(255,255,255,${v})` : `rgba(0,0,0,${-v})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+};
+// En ruta = 2,5 m bred × 16 m: 5 m parkeringsruta, 6 m körfil, 5 m parkeringsruta
+function parkingCanvas() {
+  const W = 64, H = 410, cv = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = cv.getContext('2d');
+  noiseFill(g, W, H, '#5d5f63', 0.12, 1500);
+  g.fillStyle = 'rgba(235,235,230,0.9)';
+  const m = H / 16;
+  g.fillRect(0, 0, 3, 5 * m); g.fillRect(0, 11 * m, 3, 5 * m);           // skiljelinjer mellan platserna
+  g.fillRect(0, 5 * m - 2, W, 2); g.fillRect(0, 11 * m, W, 2);            // slutlinjer mot körfilen
+  g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(W * 0.3, 1.2 * m, W * 0.4, 2.6 * m); g.fillRect(W * 0.3, 12.2 * m, W * 0.4, 2.6 * m); // oljefläckar
+  return cv;
+}
+// En ruta = 4 × 4 m gatsten (ca 12 × 12 cm) i rader, med fogar och färgvariation
+function settsCanvas() {
+  const S = 512, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
+  g.fillStyle = '#8f8a82'; g.fillRect(0, 0, S, S);
+  const n = 32, w = S / n;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n + 1; c++) {
+    const x = (c + (r % 2) * 0.5) * w - w / 2, v = 160 + Math.random() * 45, t = Math.random() * 14;
+    g.fillStyle = `rgb(${v + t},${v + t * 0.6},${v - 8})`;
+    g.fillRect(x + 1, r * w + 1, w - 2, w - 2);
+  }
+  return cv;
+}
+
+// Stadsmark i centrum: rader på 2 m-rutnätet [x0, z, x1, typ], draperade på terrängen
+function buildCells(runs, type, y, uvScale) {
+  const pos = [], uv = [], col = [];
+  for (let k = 0; k < runs.length; k += 4) {
+    if (runs[k + 3] !== type) continue;
+    const x0 = runs[k], z0 = runs[k + 1], x1 = runs[k + 2], z1 = z0 + 2;
+    const n = Math.max(1, Math.ceil((x1 - x0) / 8));
+    for (let s = 0; s < n; s++) {
+      const a = x0 + ((x1 - x0) * s) / n, b = x0 + ((x1 - x0) * (s + 1)) / n;
+      for (const [x, z] of [[a, z0], [a, z1], [b, z1], [a, z0], [b, z1], [b, z0]]) {
+        pos.push(x, gy(x, z) + y, z); uv.push(x / uvScale, z / uvScale); col.push(1, 1, 1);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+// Trottoar: betongplattor 0,6 m, en ruta = 3 × 3 m
+function slabsCanvas() {
+  const S = 256, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
+  g.fillStyle = '#9b9893'; g.fillRect(0, 0, S, S);
+  const n = 5, w = S / n;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const v = 178 + Math.random() * 22;
+    g.fillStyle = `rgb(${v},${v - 2},${v - 6})`; g.fillRect(c * w + 1, r * w + 1, w - 2, w - 2);
+  }
+  noiseFill(g, 0, 0, 'rgba(0,0,0,0)', 0.1, 0);
+  for (let i = 0; i < 1200; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)'; g.fillRect(Math.random() * S, Math.random() * S, 2, 2); }
+  return cv;
+}
+
+function buildFlat(polys, y, colorOf, drape = true, uvOf = null) {
+  const pos = [], colr = [], uvs = [];
   const c = new THREE.Color();
   polys.forEach((p, i) => {
     const ring = stripClosed(p.r);
@@ -74,6 +144,7 @@ function buildFlat(polys, y, colorOf, drape = true) {
       );
     } catch { return; }
     c.set(colorOf(p, i)).convertSRGBToLinear();
+    const uvf = uvOf ? uvOf(p, ring) : null;
     const fixed = p.y != null || !drape;
     const hy = (v) => (p.y != null ? p.y + y : !drape ? y : gy(v[0], v[1]) + y);
     const emit = (a, b, d, depth) => {
@@ -84,7 +155,7 @@ function buildFlat(polys, y, colorOf, drape = true) {
         emit(a, ab, da, depth + 1); emit(ab, b, bd, depth + 1); emit(da, bd, d, depth + 1); emit(ab, bd, da, depth + 1);
         return;
       }
-      for (const v of [a, b, d]) { pos.push(v[0], hy(v), v[1]); colr.push(c.r, c.g, c.b); }
+      for (const v of [a, b, d]) { pos.push(v[0], hy(v), v[1]); colr.push(c.r, c.g, c.b); if (uvf) uvs.push(...uvf(v)); }
     };
     for (const t of tris) {
       let [a, b, d] = t.map((k) => all[k]);
@@ -96,6 +167,7 @@ function buildFlat(polys, y, colorOf, drape = true) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+  if (uvOf) g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   g.computeVertexNormals();
   return g;
 }
@@ -273,7 +345,7 @@ export async function loadCity(renderer, url, version = '') {
     const t = terrainGeometry();
     const groundMat = groundTex ? new THREE.MeshLambertMaterial({ map: groundTex, color: new THREE.Color(1.18, 1.16, 1.1) }) : new THREE.MeshLambertMaterial({ color: '#8a8b7d' });
     const terrain = new THREE.Mesh(t, groundMat);
-    terrain.renderOrder = LAYER.ground;
+    terrain.renderOrder = LAYER.ground; terrain.userData.keep = true;
     group.add(terrain);
     group.add(apron(data.terrain, groundTex));
   } else {
@@ -288,10 +360,31 @@ export async function loadCity(renderer, url, version = '') {
   const green = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
   group.add(flatMat(green.material, LAYER.green, green));
 
-  // Torg (stenbeläggning) och parkeringar (asfalt med ljusare ton)
-  const paved = (data.paved || []).slice().sort((p, q) => (p.k === 'sq') - (q.k === 'sq'));
-  const pavedMesh = new THREE.Mesh(buildFlat(paved, 0.1, (p) => (p.k === 'sq' ? '#bdb5a7' : '#6c6e72')), new THREE.MeshLambertMaterial({ vertexColors: true }));
-  group.add(flatMat(pavedMesh.material, LAYER.paved, pavedMesh));
+  // Parkeringar: asfalt med vita rutor i två rader längs ytans längsta kant.
+  // Torg: gatsten i rader med ljusare stråk.
+  const paved = data.paved || [];
+  const parkUv = (p, ring) => {
+    let best = 0, ux = 1, uz = 0;
+    for (let k = 0; k < ring.length; k++) {
+      const a = ring[k], b = ring[(k + 1) % ring.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L > best) { best = L; ux = (b[0] - a[0]) / L; uz = (b[1] - a[1]) / L; }
+    }
+    const o = ring[0];
+    return (v) => { const dx = v[0] - o[0], dz = v[1] - o[1]; return [(dx * ux + dz * uz) / 2.5, (-dx * uz + dz * ux) / 16]; };
+  };
+  const squareUv = () => (v) => [v[0] / 4, v[1] / 4];
+  if (data.urban?.length) {
+    const side = new THREE.Mesh(buildCells(data.urban, 1, 0.06, 3), new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(slabsCanvas(), renderer) }));
+    group.add(flatMat(side.material, LAYER.urban, side));
+    const torg = new THREE.Mesh(buildCells(data.urban, 2, 0.07, 4), new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(settsCanvas(), renderer) }));
+    group.add(flatMat(torg.material, LAYER.urban + 0.5, torg));
+  }
+  const parkMesh = new THREE.Mesh(buildFlat(paved.filter((p) => p.k !== 'sq'), 0.1, () => '#ffffff', true, parkUv),
+    new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(parkingCanvas(), renderer) }));
+  group.add(flatMat(parkMesh.material, LAYER.paved, parkMesh));
+  const sqMesh = new THREE.Mesh(buildFlat(paved.filter((p) => p.k === 'sq'), 0.11, () => '#ffffff', true, squareUv),
+    new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(settsCanvas(), renderer) }));
+  group.add(flatMat(sqMesh.material, LAYER.paved + 0.5, sqMesh));
 
   const waterGeo = buildFlat(data.water, Y.water, () => '#ffffff', false);
   const water = new THREE.Mesh(waterGeo, new THREE.MeshPhongMaterial({ color: '#3b6f8f', specular: '#9fc4dd', shininess: 60 }));
@@ -329,7 +422,7 @@ export async function loadCity(renderer, url, version = '') {
   // Stora marklager (vägar, torg, gräs) delas också upp i rutorna; terrängen själv
   // ligger kvar hel så att horisonten aldrig blir tom.
   for (const m of group.children.slice()) {
-    if (!m.isMesh || m.isInstancedMesh || m.material.map) continue;
+    if (!m.isMesh || m.isInstancedMesh || m.userData.keep) continue;
     const g0 = m.geometry, g = g0.index ? g0.toNonIndexed() : g0, P = g.attributes.position;
     if (P.count / 3 < 8000) continue;
     const byTile = new Map();

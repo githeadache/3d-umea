@@ -86,7 +86,8 @@ function clipHalf(poly, fa, fb, fc) {
 class Buf {
   constructor() { this.pos = []; this.nor = []; this.col = []; this.uv = []; this.win = []; }
   v(x, y, z, nx, ny, nz, c, u = 0, w = 0, win = 0) {
-    this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.col.push(c.r, c.g, c.b); this.uv.push(u, w); this.win.push(win);
+    // aWin = fönstertyp + 10 × fasadmaterial (ett attribut räcker för båda)
+    this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.col.push(c.r, c.g, c.b); this.uv.push(u, w); this.win.push(win + 10 * curFm);
   }
   geometry(withWin) {
     const g = new THREE.BufferGeometry();
@@ -108,18 +109,62 @@ function wallMaterial() {
   const m = (_wallMat = new THREE.MeshLambertMaterial({ vertexColors: true }));
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nvarying vec2 vWallUv;\nvarying float vWin;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWallUv = aWallUv; vWin = aWin;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWallUv = aWallUv; vFm = floor((aWin + 0.5) / 10.0); vWin = aWin - vFm * 10.0;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWallUv;\nvarying float vWin;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;')
       .replace('#include <map_fragment>', `
         {
+          float fmat = vFm;
           vec2 c = fract(vWallUv);
           vec2 fw = fwidth(vWallUv);
           // Tona ut mönstret innan fönstren blir mindre än en pixel (annars moaré/flimmer)
           float fwm = max(fw.x, fw.y) * ((vWin > 3.5 && vWin < 4.5) ? 9.0 : 1.0);
           float blur = clamp((fwm - 0.06) / 0.22, 0.0, 1.0);
           vec3 base = diffuseColor.rgb;
+          // Fasadmaterial i meter (ungefärlig skala: fönsterruta 3,4 m, våning 3,1 m)
+          if (fmat > 0.5 && vWallUv.y >= 0.0) {
+            float us = (vWin > 2.5 && vWin < 3.5) ? 4.6 : (vWin > 1.5 && vWin < 2.5) ? 1.8 : 3.4;
+            vec2 m = vec2(vWallUv.x * us, vWallUv.y * 3.1);
+            vec2 fm2 = fwidth(m);
+            float px = max(fm2.x, fm2.y);
+            float hsh = 0.0; vec3 pat = base;
+            if (fmat < 1.5) {
+              // Tegel: 25 × 7,5 cm, förband med halv förskjutning, ljusa fogar
+              float y = m.y / 0.075, row = floor(y), x = m.x / 0.25 + mod(row, 2.0) * 0.5;
+              hsh = fract(sin(dot(vec2(floor(x), row), vec2(12.9898, 78.233))) * 43758.5453);
+              float mort = max(1.0 - smoothstep(0.0, 0.16, fract(y)), 1.0 - smoothstep(0.0, 0.05, fract(x)));
+              pat = mix(base * (0.86 + 0.28 * hsh), vec3(0.42, 0.4, 0.37), mort * 0.8);
+              pat = mix(pat, base * 0.97 + vec3(0.03), clamp((px - 0.02) / 0.05, 0.0, 1.0));
+            } else if (fmat < 2.5) {
+              // Puts: svag struktur, kvaderrustik i bottenvåningen
+              hsh = fract(sin(dot(floor(m * 6.0), vec2(12.9898, 78.233))) * 43758.5453);
+              pat = base * (0.97 + 0.05 * hsh);
+              if (vWallUv.y < 1.0) pat *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.05, fract(m.y / 0.45))) * (1.0 - clamp((px - 0.02) / 0.06, 0.0, 1.0));
+            } else if (fmat < 3.5) {
+              // Huggen sten: block 90 × 45 cm
+              float y = m.y / 0.45, row = floor(y), x = m.x / 0.9 + mod(row, 2.0) * 0.5;
+              hsh = fract(sin(dot(vec2(floor(x), row), vec2(12.9898, 78.233))) * 43758.5453);
+              float j = max(1.0 - smoothstep(0.0, 0.05, fract(y)), 1.0 - smoothstep(0.0, 0.025, fract(x)));
+              pat = mix(base * (0.9 + 0.18 * hsh), base * 0.6, j * (1.0 - clamp((px - 0.04) / 0.1, 0.0, 1.0)));
+            } else if (fmat < 5.5) {
+              // Plåt/lameller: stående falsar var 50:e cm
+              float s2 = fract(m.x / 0.5);
+              pat = base * (0.9 + 0.14 * smoothstep(0.0, 0.1, s2) * (1.0 - smoothstep(0.85, 1.0, s2)));
+              pat = mix(pat, base * 0.97, clamp((px - 0.03) / 0.08, 0.0, 1.0));
+            } else if (fmat < 6.5) {
+              // Betongelement: ett element per fönsterruta och våning, mörka fogar
+              hsh = fract(sin(dot(floor(vWallUv), vec2(12.9898, 78.233))) * 43758.5453);
+              float j = max(1.0 - smoothstep(0.0, 0.012, c.x), 1.0 - smoothstep(0.0, 0.01, c.y));
+              pat = mix(base * (0.94 + 0.1 * hsh), base * 0.62, j * (1.0 - clamp((px - 0.05) / 0.15, 0.0, 1.0)));
+            } else {
+              // Liggande träpanel, 15 cm
+              float s2 = fract(m.y / 0.15);
+              pat = base * (0.86 + 0.16 * smoothstep(0.0, 0.25, s2));
+              pat = mix(pat, base * 0.94, clamp((px - 0.02) / 0.05, 0.0, 1.0));
+            }
+            base = pat;
+          }
           vec3 col = base, avg = base;
           vec3 glass = vec3(0.07, 0.09, 0.12) + vec3(0.06, 0.08, 0.1) * c.y;
           if (vWallUv.y < 0.0) {
@@ -169,7 +214,7 @@ const ROOF_LIFT = new THREE.Color(0.32, 0.33, 0.35);
 const lin = (hex) => tmpC.set(hex).convertSRGBToLinear().clone();
 
 // Våningsmönstret räknas från husets markplan (husen står på terrängen)
-let floorBase = 0;
+let floorBase = 0, curFm = 0;
 function addWall(buf, a, b, y0, ya, yb, c, u0, len, uScale, fh, win, nx, nz) {
   // Fyrhörning från y0 upp till ya (vid a) och yb (vid b)
   const u1 = u0 + len / uScale, v0 = (y0 - floorBase) / fh, va = (ya - floorBase) / fh, vb = (yb - floorBase) / fh;
@@ -421,6 +466,8 @@ export function buildBuildings(list) {
     if (ring.length < 3) return;
     const holes = b.ho || [];
     const base = b.b ? b.b + g : Math.min(b.g || 0, b.gm ?? b.g ?? 0) - 0.4, eave = Math.max(g + (b.b || 0) + 1, b.e + g), top = b.t + g;
+    // Hög sockel (hus i slänt): fönsterraderna börjar nedifrån, som suterrängvåningar
+    if (!b.b && g - base > 1.6) floorBase = base + 0.4;
     const rh = top - eave;
     const planes = b.s && rh > 0.3 ? roofPlanes(ring, b.s, rh, b.o) : null;
     // Liten nyansvariation så att lika hus inte ser kopierade ut
@@ -429,6 +476,9 @@ export function buildBuildings(list) {
     // Taken ljusas upp lite: mörka tak blir annars svarta i skuggsidan
     const rc = lin(b.rc).lerp(ROOF_LIFT, 0.18).multiplyScalar(1.15 + ((i * 40503) % 100) / 1000);
     const win = b.wt ?? 1;
+    // Fasadmaterial: data (OSM/landmärke), annars tegel för röda/bruna hus, träpanel på villor, puts i centrum
+    { const w = lin(b.wc), red = w.r > w.g * 1.6 && w.r > w.b * 1.8;
+      curFm = b.fm ?? (win === 3 ? (red ? 7 : 7) : win === 0 ? 0 : red && (win === 1 || win === 5) ? 1 : b.c ? 2 : eave - base > 13 ? 6 : 2); }
     const fh = b.fh || (win === 3 ? 2.8 : 3.1);
     emitWalls(walls, ring, true, base, eave, planes, wc, win, fh);
     for (const h of holes) emitWalls(walls, h, false, base, eave, null, wc, win, fh);
@@ -480,7 +530,7 @@ export function buildBuildings(list) {
   });
   const wallMesh = new THREE.Mesh(walls.geometry(true), wallMaterial());
   const roofMesh = new THREE.Mesh(roofs.geometry(false), (_roofMat ||= new THREE.MeshLambertMaterial({ vertexColors: true })));
-  floorBase = 0;
+  floorBase = 0; curFm = 0;
   return { meshes: [wallMesh, roofMesh, ...buildExtras(extras)], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };
 }
 

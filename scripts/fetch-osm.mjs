@@ -268,6 +268,10 @@ function makeBuilding(el, ring, holes, idx, lm) {
   if (core) b.c = 1;
   if (lm?.det) { b.dt = 1; if (lm.trim) b.tc = lm.trim; }
   if (lm?.sign) b.sg = lm.sign;
+  // Fasadmaterial (mönster i väggshadern): landmärke, annars OSM building:material
+  const FMAT = { brick: 1, plaster: 2, render: 2, stucco: 2, cement_block: 6, stone: 3, granite: 3, sandstone: 3, limestone: 3, concrete: 6, metal: 5, steel: 5, aluminium: 5, metal_plates: 5 };
+  const fm = lm?.fm ?? FMAT[mat];
+  if (fm) b.fm = fm;
   if (lm?.flags) b.fl = lm.flags;
   if (t['building:colour'] || t['building:material'] || t['roof:colour']) b._own = 1;
   if (t['roof:shape']) b._rs = 1;
@@ -294,7 +298,7 @@ function towerFor(b, spec) {
 }
 
 // ---------- Hämtning ----------
-async function fetchOverpass() {
+async function fetchOverpass(q = query) {
   for (let attempt = 0; attempt < ENDPOINTS.length * 3; attempt++) {
     const url = ENDPOINTS[attempt % ENDPOINTS.length];
     try {
@@ -302,7 +306,7 @@ async function fetchOverpass() {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'umea-drone-vr/0.3' },
-        body: 'data=' + encodeURIComponent(query),
+        body: 'data=' + encodeURIComponent(q),
       });
       const text = await res.text();
       if (!res.ok || !text.startsWith('{')) throw new Error(`${res.status} ${text.slice(0, 160).replace(/\s+/g, ' ')}`);
@@ -323,6 +327,11 @@ if (!raw) {
   await writeFile(CACHE, raw);
 }
 const data = JSON.parse(raw);
+// Hotell (namnskyltar på husen), egen liten fråga med egen cache
+const HCACHE = new URL('./.cache/hotels.json', import.meta.url);
+let hraw = process.argv.includes('--refresh') ? null : await readFile(HCACHE, 'utf8').catch(() => null);
+if (!hraw) { hraw = await fetchOverpass(`[out:json][timeout:60];nwr["tourism"="hotel"](${bb});out center tags;`); await writeFile(HCACHE, hraw); }
+const hotels = JSON.parse(hraw).elements.filter((e) => e.tags?.name);
 console.log('Element:', data.elements.length);
 
 const ringsOf = (el) => {
@@ -600,6 +609,7 @@ console.log(`Träd ${out.trees.length / 4}: karterade ${mapped}, alléer ${rows}
 
 // ---------- Terräng ----------
 out.terrain = await buildTerrain({ ORIGIN, LIM, pip, cacheDir: new URL('./.cache/dem/', import.meta.url),
+  buildings: out.buildings.map((b) => b.r), woods: out.green.filter((g) => g.k === 'wood').map((g) => open(g.r)),
   water: out.water.map((w) => ({ r: open(w.r), holes: (w.holes || []).map(open), A: Math.abs(area(open(w.r))) })) });
 const groundAt = sampler(out.terrain);
 out.ortho = await buildOrtho({ ORIGIN, terrain: out.terrain, cacheDir: new URL('./.cache/s2/', import.meta.url), outFile: new URL('../data/ground.jpg', import.meta.url) });
@@ -610,29 +620,6 @@ for (const w of out.water) {
   const r = open(w.r); let lo = Infinity;
   for (const p of r) lo = Math.min(lo, groundAt(p[0], p[1]));
   if (lo > 1) w.y = Math.round((lo - 0.3) * 10) / 10;
-}
-// Höjdmodellen (20 m rutor, ytmodell) lutar ofta flera meter inom ett husfotavtryck.
-// Marken planas därför ut under och närmast husen (rutnätspunkterna sätts till
-// husens medelhöjd), så att inget hörn av ett hus hamnar under markytan.
-{
-  const T = out.terrain, acc = new Float64Array(T.h.length), cnt = new Float64Array(T.h.length);
-  let spread0 = 0;
-  for (const b of out.buildings) {
-    const bx = bboxOf(b.r), pts = b.r.slice();
-    for (let x = bx.x0 + 4; x < bx.x1; x += 8) for (let z = bx.z0 + 4; z < bx.z1; z += 8) if (pip(x, z, b.r)) pts.push([x, z]);
-    const hs = pts.map((p) => Math.max(0, groundAt(p[0], p[1])));
-    const avg = hs.reduce((q, h) => q + h, 0) / hs.length;
-    spread0 = Math.max(spread0, Math.max(...hs) - avg);
-    const i0 = Math.floor((bx.x0 - T.x0) / T.step), i1 = Math.ceil((bx.x1 - T.x0) / T.step);
-    const j0 = Math.floor((bx.z0 - T.z0) / T.step), j1 = Math.ceil((bx.z1 - T.z0) / T.step);
-    for (let j = Math.max(0, j0); j <= Math.min(T.nz - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(T.nx - 1, i1); i++) {
-      const k = j * T.nx + i; if (T.h[k] < 0) continue;
-      const w = Math.sqrt(Math.abs(area(b.r))); acc[k] += avg * 10 * w; cnt[k] += w;
-    }
-  }
-  let n = 0;
-  for (let k = 0; k < T.h.length; k++) if (cnt[k] > 0) { T.h[k] = Math.round(acc[k] / cnt[k]); n++; }
-  console.log(`  mark utplanad under hus: ${n} rutnätspunkter (största lutning i fotavtryck före: ${spread0.toFixed(1)} m)`);
 }
 // Husen ställs på marken: medelhöjden i fotavtrycket (golvnivå, b.g) och lägsta
 // punkten (b.gm, dit sockeln går ned i sluttningar). Höjderna lagras relativt marken;
@@ -647,11 +634,77 @@ for (const b of out.buildings) {
   b._hi = Math.max(...pts.map((p) => Math.max(0, groundAt(p[0], p[1])))) - avg;
   if (avg > 0.05) b.g = r1(avg);
   if (avg - lo > 0.15) b.gm = r1(lo);
-  if (b._hi > 0.3) b.gx = r1(Math.min(4, b._hi)); // marken når så här högt över medelnivån
+  if (b._hi > 0.3) b.gx = r1(Math.min(6, b._hi)); // marken når så här högt över medelnivån
 }
 { const hi = out.buildings.map((b) => b._hi); hi.sort((a, b) => a - b);
   console.log(`  mark över golvets medelnivå i fotavtryck efter: median ${hi[hi.length >> 1].toFixed(2)} m, 99 % ${hi[Math.floor(hi.length * 0.99)].toFixed(2)} m, max ${hi[hi.length - 1].toFixed(2)} m`);
   for (const b of out.buildings) delete b._hi; }
+// ---------- Hotellskyltar ----------
+{
+  let n = 0;
+  const big = new Set(['primary', 'secondary', 'tertiary', 'residential', 'pedestrian', 'unclassified', 'living_street', 'trunk']);
+  for (const h of hotels) {
+    const p = h.type === 'node' ? proj(h) : h.center ? proj(h.center) : null;
+    if (!p) continue;
+    const b = out.buildings.find((q) => { const bx = bboxOf(q.r); return p[0] >= bx.x0 && p[0] <= bx.x1 && p[1] >= bx.z0 && p[1] <= bx.z1 && pip(p[0], p[1], q.r); });
+    if (!b || b.sg) continue;
+    const [cx, cz] = centroid(b.r);
+    let best = Infinity, dx = 0, dz = 1;
+    for (const r of out.roads) {
+      if (!big.has(r.k)) continue;
+      for (const q of r.p) { const d = Math.hypot(q[0] - cx, q[1] - cz); if (d < best) { best = d; dx = q[0] - cx; dz = q[1] - cz; } }
+    }
+    const d = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
+    b.sg = { t: h.tags.name.toUpperCase(), d, bg: '#26292e', fg: '#f3dfa6' };
+    b.n = b.n || h.tags.name;
+    if (!b.fm && !b._own) b.fm = 2;
+    n++;
+  }
+  console.log(`Hotell med skylt: ${n} av ${hotels.length}`);
+}
+// ---------- Stadsmark i centrum ----------
+// Trottoarer (≤ 6 m från fasaderna) och Rådhustorget (finns bara som gångvägar i OSM:
+// den öppna ytan inom 75 m från torgets mitt). Rutnät 2 m, sparas som rader [x0, z, x1, typ].
+{
+  const C = 2, RAD = 950, n = Math.ceil((RAD * 2) / C), occ = new Uint8Array(n * n); // 1 hus, 2 grönt/vatten
+  const cell = (x, z) => [Math.floor((x + RAD) / C), Math.floor((z + RAD) / C)];
+  const fill = (ring, v) => {
+    const bx = bboxOf(ring);
+    const [i0, j0] = cell(bx.x0, bx.z0), [i1, j1] = cell(bx.x1, bx.z1);
+    for (let j = Math.max(0, j0); j <= Math.min(n - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(n - 1, i1); i++) {
+      const x = -RAD + (i + 0.5) * C, z = -RAD + (j + 0.5) * C;
+      if (!occ[j * n + i] && pip(x, z, ring)) occ[j * n + i] = v;
+    }
+  };
+  for (const b of out.buildings) if (Math.hypot(b.r[0][0], b.r[0][1]) < RAD + 100) fill(b.r, 1);
+  for (const g of out.green) if (g.r.some((p) => Math.abs(p[0]) < RAD && Math.abs(p[1]) < RAD)) fill(open(g.r), 2);
+  for (const w of out.water) if (w.r.some((p) => Math.abs(p[0]) < RAD && Math.abs(p[1]) < RAD)) fill(open(w.r), 2);
+  for (const p of out.paved) if (p.r.some((q) => Math.abs(q[0]) < RAD && Math.abs(q[1]) < RAD)) fill(open(p.r), 2);
+  // avstånd (i celler) till närmaste hus, upp till 3
+  const dist = new Uint8Array(n * n).fill(9);
+  // bara hus i stadskärnan får trottoar runt sig
+  const core = new Uint8Array(n * n);
+  for (const b of out.buildings) if (b.c && Math.hypot(b.r[0][0], b.r[0][1]) < RAD) { const bx = bboxOf(b.r); const [i0, j0] = cell(bx.x0, bx.z0), [i1, j1] = cell(bx.x1, bx.z1); for (let j = Math.max(0, j0); j <= Math.min(n - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(n - 1, i1); i++) if (occ[j * n + i] === 1) core[j * n + i] = 1; }
+  for (let k = 0; k < n * n; k++) if (core[k]) dist[k] = 0;
+  for (let pass = 1; pass <= 3; pass++) for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+    const k = j * n + i; if (dist[k] < 9) continue;
+    if (dist[k - 1] === pass - 1 || dist[k + 1] === pass - 1 || dist[k - n] === pass - 1 || dist[k + n] === pass - 1) dist[k] = pass;
+  }
+  const kind = new Uint8Array(n * n); // 1 trottoar, 2 torg
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i; if (occ[k]) continue;
+    const x = -RAD + (i + 0.5) * C, z = -RAD + (j + 0.5) * C;
+    if (Math.hypot(x, z) < 75) kind[k] = 2;
+    else if (dist[k] <= 3 && Math.hypot(x, z) < RAD - 20) kind[k] = 1;
+  }
+  out.urban = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; ) {
+    const t = kind[j * n + i]; if (!t) { i++; continue; }
+    let e = i; while (e < n && kind[j * n + e] === t) e++;
+    out.urban.push(-RAD + i * C, -RAD + j * C, -RAD + e * C, t); i = e;
+  }
+  console.log(`Stadsmark i centrum: ${out.urban.length / 4} rader (trottoarer och Rådhustorget)`);
+}
 const pieces = (arr) => arr.flatMap(splitPoly);
 const nG = out.green.length, nP = out.paved.length;
 out.green = pieces(out.green);

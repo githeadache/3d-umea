@@ -64,6 +64,27 @@ Marken är en satellitbild: Sentinel-2 cloudless 2016 av EOX (s2maps.eu), CC BY 
 Sentinel data 2016*. Upplösningen är ~10 m, så vägar, vatten, torg och idrottsplaner ritas skarpt ovanpå.
 Husen står på markens medelhöjd i sitt fotavtryck, med sockel ned till lägsta punkten i sluttningar.
 
+## Mark, torg och fasader
+
+**Markhöjd.** Höjddatan (AWS Terrain Tiles) är norr om 60° en ytmodell där hus och trädkronor ingår.
+`scripts/terrain.mjs` tar fram kal mark: husen maskas bort, en morfologisk öppning (≈ 45 m) tar bort
+allt mindre än så, i skog används lägsta punkten inom ≈ 70 m, och resultatet jämnas ut. Ojämnheten i
+centrum mer än halverades jämfört med tidigare. Husens golv läggs över den högsta markpunkten i
+fotavtrycket; i slänter syns en sockel eller suterrängvåningar. (Lantmäteriets laserskannade
+markhöjdmodell vore ännu bättre men kräver inloggning på Geotorget.)
+
+**Torg och trottoarer.** Parkeringar har asfalt med uppmålade platser längs ytans längsta kant, torg
+gatsten. Rådhustorget finns bara som gångvägar i OSM och läggs därför som den öppna ytan inom 75 m från
+torgets mitt. Runt husen i stadskärnan ligger trottoarer av betongplattor (≤ 6 m från fasaden).
+Alla mönster ritas i canvas – inga bildfiler.
+
+**Fasader.** Väggshadern ritar fasadmaterial: tegel (förband och fogar), puts (med kvaderrustik i
+bottenvåningen), huggen sten, plåtfalsar, betongelement och liggande träpanel. Materialet tas från
+OSM `building:material` eller landmärkena (`fm` i `landmarks.mjs`: Rådhuset, Stads kyrka,
+Stadshuset, Hovrätten, Centralstationen, Folkets hus m.fl.), annars tegel för röda/bruna hus, puts i
+centrum och betong på höga hus utanför. Mönstren tonas ut på avstånd så att de inte flimrar.
+Hotellen (OSM `tourism=hotel`, 16 st) har namnskylt på fasaden mot närmaste gata.
+
 ## Siktavstånd och prestanda
 
 Staden är uppdelad i rutor (800 m för hus, träd, lyktor och bilar, 1600 m för vägar och andra marklager).
