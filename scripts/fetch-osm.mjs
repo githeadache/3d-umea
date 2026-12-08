@@ -610,6 +610,29 @@ for (const w of out.water) {
   for (const p of r) lo = Math.min(lo, groundAt(p[0], p[1]));
   if (lo > 1) w.y = Math.round((lo - 0.3) * 10) / 10;
 }
+// Höjdmodellen (20 m rutor, ytmodell) lutar ofta flera meter inom ett husfotavtryck.
+// Marken planas därför ut under och närmast husen (rutnätspunkterna sätts till
+// husens medelhöjd), så att inget hörn av ett hus hamnar under markytan.
+{
+  const T = out.terrain, acc = new Float64Array(T.h.length), cnt = new Float64Array(T.h.length);
+  let spread0 = 0;
+  for (const b of out.buildings) {
+    const bx = bboxOf(b.r), pts = b.r.slice();
+    for (let x = bx.x0 + 4; x < bx.x1; x += 8) for (let z = bx.z0 + 4; z < bx.z1; z += 8) if (pip(x, z, b.r)) pts.push([x, z]);
+    const hs = pts.map((p) => Math.max(0, groundAt(p[0], p[1])));
+    const avg = hs.reduce((q, h) => q + h, 0) / hs.length;
+    spread0 = Math.max(spread0, Math.max(...hs) - avg);
+    const i0 = Math.floor((bx.x0 - T.x0) / T.step), i1 = Math.ceil((bx.x1 - T.x0) / T.step);
+    const j0 = Math.floor((bx.z0 - T.z0) / T.step), j1 = Math.ceil((bx.z1 - T.z0) / T.step);
+    for (let j = Math.max(0, j0); j <= Math.min(T.nz - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(T.nx - 1, i1); i++) {
+      const k = j * T.nx + i; if (T.h[k] < 0) continue;
+      const w = Math.sqrt(Math.abs(area(b.r))); acc[k] += avg * 10 * w; cnt[k] += w;
+    }
+  }
+  let n = 0;
+  for (let k = 0; k < T.h.length; k++) if (cnt[k] > 0) { T.h[k] = Math.round(acc[k] / cnt[k]); n++; }
+  console.log(`  mark utplanad under hus: ${n} rutnätspunkter (största lutning i fotavtryck före: ${spread0.toFixed(1)} m)`);
+}
 // Husen ställs på marken: medelhöjden i fotavtrycket (golvnivå, b.g) och lägsta
 // punkten (b.gm, dit sockeln går ned i sluttningar). Höjderna lagras relativt marken;
 // klienten lägger på b.g så att gammal kod + ny data aldrig ger svävande hus.
@@ -620,9 +643,14 @@ for (const b of out.buildings) {
   let lo = Infinity, sum = 0;
   for (const p of pts) { const h = Math.max(0, groundAt(p[0], p[1])); lo = Math.min(lo, h); sum += h; }
   const avg = sum / pts.length;
+  b._hi = Math.max(...pts.map((p) => Math.max(0, groundAt(p[0], p[1])))) - avg;
   if (avg > 0.05) b.g = r1(avg);
   if (avg - lo > 0.15) b.gm = r1(lo);
+  if (b._hi > 0.3) b.gx = r1(Math.min(4, b._hi)); // marken når så här högt över medelnivån
 }
+{ const hi = out.buildings.map((b) => b._hi); hi.sort((a, b) => a - b);
+  console.log(`  mark över golvets medelnivå i fotavtryck efter: median ${hi[hi.length >> 1].toFixed(2)} m, 99 % ${hi[Math.floor(hi.length * 0.99)].toFixed(2)} m, max ${hi[hi.length - 1].toFixed(2)} m`);
+  for (const b of out.buildings) delete b._hi; }
 const pieces = (arr) => arr.flatMap(splitPoly);
 const nG = out.green.length, nP = out.paved.length;
 out.green = pieces(out.green);

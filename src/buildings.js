@@ -410,7 +410,8 @@ export function buildBuildings(list) {
     // lägsta marken i sluttningar.
     const wt0 = b.wt ?? 1;
     const P = wt0 === 0 ? 0.2 : wt0 === 5 ? 0.15 : wt0 === 2 ? 0.3 : 0.65;
-    const g = (b.g || 0) + P;
+    // I sluttningar läggs golvet över markens högsta punkt i fotavtrycket (b.gx)
+    const g = (b.g || 0) + Math.max(P, (b.gx || 0) + 0.2);
     floorBase = g;
     const ring = b.r;
     if (ring.length < 3) return;
