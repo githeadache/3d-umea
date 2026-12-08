@@ -11,14 +11,21 @@
     #help { position: fixed; left: 16px; bottom: 16px; background: rgba(10,18,28,.6); color: #e9f2f8; padding: 12px 16px; border-radius: 10px; font-size: 13px; line-height: 1.6; max-width: 340px; }
     #help b { color: #ffb347; }
     #help summary { cursor: pointer; font-weight: 600; }
+    #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; display: none;
+      background: radial-gradient(circle, rgba(255,255,255,.95) 0 2px, transparent 2.5px),
+        linear-gradient(rgba(255,255,255,.8), rgba(255,255,255,.8)) center 0 / 2px 6px no-repeat,
+        linear-gradient(rgba(255,255,255,.8), rgba(255,255,255,.8)) center 100% / 2px 6px no-repeat,
+        linear-gradient(rgba(255,255,255,.8), rgba(255,255,255,.8)) 0 center / 6px 2px no-repeat,
+        linear-gradient(rgba(255,255,255,.8), rgba(255,255,255,.8)) 100% center / 6px 2px no-repeat; }
   </style>
 </head>
 <body>
+  <div id="crosshair"></div>
   <div id="status">Laddar Umeå…</div>
   <details id="help" open>
     <summary>Styrning</summary>
     <div><b>Quest (mode 2):</b> vänster spak = gas + gir, höger spak = framåt/bakåt + sidled. Avtryckare = sportläge. A/X = byt kamera, B/Y = återställ.</div>
-    <div><b>Mus + tangentbord:</b> klicka i bilden och titta med musen (Esc släpper). W/S framåt/bakåt, A/D sidled, Space/E upp, Q ned, ←/→ sväng, Shift = sport, C = kamera, R = återställ.</div>
+    <div><b>Mus + tangentbord (fri flygning):</b> klicka i bilden och sikta med musen (Esc släpper). <b>Pil upp</b>/W = gasa dit du siktar, pil ned/S = backa, ←/→ eller A/D = sidled, Space/E upp, Q ned, Shift = snabbt, C = kamera, R = återställ.</div>
     <div><b>Handkontroll:</b> som Quest, Y/△ = kamera, X/□ = ringbanan.</div>
     <div><b>Ringbanan</b> (valfri): tryck <b>T</b> eller klicka vänster spak i VR – 15 ringar under broarna, med tidtagning.</div>
   </details>

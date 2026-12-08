@@ -112,11 +112,20 @@ function wallMaterial() {
         {
           vec2 c = fract(vWallUv);
           vec2 fw = fwidth(vWallUv);
-          float blur = clamp(max(fw.x, fw.y) * 2.2 - 0.35, 0.0, 1.0);
+          // Tona ut mönstret innan fönstren blir mindre än en pixel (annars moaré/flimmer)
+          float fwm = max(fw.x, fw.y) * ((vWin > 3.5 && vWin < 4.5) ? 9.0 : 1.0);
+          float blur = clamp((fwm - 0.06) / 0.22, 0.0, 1.0);
           vec3 base = diffuseColor.rgb;
           vec3 col = base, avg = base;
           vec3 glass = vec3(0.07, 0.09, 0.12) + vec3(0.06, 0.08, 0.1) * c.y;
-          if (vWin > 0.5 && vWin < 1.5) {
+          if (vWin > 4.5 && vWallUv.y < 1.0) {
+            // Skyltfönster i bottenvåningen med skyltband ovanför
+            float w = smoothstep(0.05, 0.08, c.x) * (1.0 - smoothstep(0.92, 0.95, c.x)) * smoothstep(0.08, 0.11, c.y) * (1.0 - smoothstep(0.74, 0.77, c.y));
+            float sign = smoothstep(0.80, 0.82, c.y) * (1.0 - smoothstep(0.94, 0.96, c.y));
+            vec3 shop = vec3(0.16, 0.15, 0.13) + vec3(0.12, 0.1, 0.06) * (1.0 - c.y);
+            col = mix(mix(base * 0.85, vec3(0.08, 0.09, 0.1), sign), shop, w);
+            avg = mix(base, shop, 0.5);
+          } else if (vWin > 0.5 && vWin < 1.5 || vWin > 4.5) {
             // Vanliga fönster i rader per våning
             float w = smoothstep(0.24, 0.27, c.x) * (1.0 - smoothstep(0.73, 0.76, c.x)) * smoothstep(0.26, 0.29, c.y) * (1.0 - smoothstep(0.76, 0.79, c.y));
             float sill = smoothstep(0.22, 0.24, c.y) * (1.0 - smoothstep(0.26, 0.27, c.y)) * step(0.24, c.x) * step(c.x, 0.76);
@@ -136,7 +145,7 @@ function wallMaterial() {
             bar = step(0.012, abs(c.x - 0.5));
             col = mix(mix(base, vec3(0.85), frame), glass, w * bar);
             avg = mix(base, vec3(0.5), 0.15);
-          } else if (vWin > 3.5) {
+          } else if (vWin > 3.5 && vWin < 4.5) {
             // Lärkpanel: tätt stående lister i olika nyans
             float s = fract(vWallUv.x * 9.0);
             float k = 0.82 + 0.18 * smoothstep(0.1, 0.3, s) * (1.0 - smoothstep(0.7, 0.9, s));
@@ -224,6 +233,52 @@ function emitRoof(buf, ring, holes, eave, planes, c) {
   }
 }
 
+// Låda (utan botten) i väggbufferten, roterad kring y
+function addBox(buf, cx, cz, w, d, y0, y1, ux, uz, c) {
+  const hw = w / 2, hd = d / 2, vx = -uz, vz = ux;
+  const P = (a, b) => [cx + ux * a + vx * b, cz + uz * a + vz * b];
+  const q = [P(-hw, -hd), P(hw, -hd), P(hw, hd), P(-hw, hd)];
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4];
+    const ex = b[0] - a[0], ez = b[1] - a[1], L = Math.hypot(ex, ez) || 1;
+    // Ringen q är motsols i (x,z) → utåtnormal = (ez, -ex)
+    const nx = ez / L, nz = -ex / L;
+    buf.v(a[0], y0, a[1], nx, 0, nz, c); buf.v(b[0], y1, b[1], nx, 0, nz, c); buf.v(b[0], y0, b[1], nx, 0, nz, c);
+    buf.v(a[0], y0, a[1], nx, 0, nz, c); buf.v(a[0], y1, a[1], nx, 0, nz, c); buf.v(b[0], y1, b[1], nx, 0, nz, c);
+  }
+  buf.v(q[0][0], y1, q[0][1], 0, 1, 0, c); buf.v(q[2][0], y1, q[2][1], 0, 1, 0, c); buf.v(q[1][0], y1, q[1][1], 0, 1, 0, c);
+  buf.v(q[0][0], y1, q[0][1], 0, 1, 0, c); buf.v(q[3][0], y1, q[3][1], 0, 1, 0, c); buf.v(q[2][0], y1, q[2][1], 0, 1, 0, c);
+}
+
+// Takbrädd runt platta tak: yttervägg uppåt, insida och krön
+function addParapet(buf, ring, eave, h, c, inner) {
+  let r = ring;
+  if (signedArea(r) > 0) r = r.slice().reverse();
+  const t = 0.3, top = eave + h;
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+    if (len < 0.3) continue;
+    const nx = -dz / len, nz = dx / len; // utåt
+    addWall(buf, a, b, eave, top, top, c, 0, len, 1, 100, 0, nx, nz);
+    const ai = [a[0] - nx * t, a[1] - nz * t], bi = [b[0] - nx * t, b[1] - nz * t];
+    addWall(buf, bi, ai, eave, top, top, inner, 0, len, 1, 100, 0, -nx, -nz);
+    buf.v(a[0], top, a[1], 0, 1, 0, c); buf.v(b[0], top, b[1], 0, 1, 0, c); buf.v(bi[0], top, bi[1], 0, 1, 0, c);
+    buf.v(a[0], top, a[1], 0, 1, 0, c); buf.v(bi[0], top, bi[1], 0, 1, 0, c); buf.v(ai[0], top, ai[1], 0, 1, 0, c);
+  }
+}
+
+function inRing(x, z, ring) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+
+const UNIT = lin('#8e9196'), UNIT2 = lin('#a7aaae'), BRICK = lin('#8e4231'), SOOT = lin('#4a4b4d');
+
 export function buildBuildings(list) {
   const walls = new Buf(), roofs = new Buf();
   const colliders = [];
@@ -244,6 +299,30 @@ export function buildBuildings(list) {
     emitWalls(walls, ring, true, base, eave, planes, wc, win, fh);
     for (const h of holes) emitWalls(walls, h, false, base, eave, null, wc, win, fh);
     emitRoof(roofs, ring, holes, eave, planes, rc);
+
+    // Detaljer: takbrädd + aggregat på platta tak, skorstenar på branta
+    const A = Math.abs(signedArea(ring));
+    const rnd = (k) => (((i + 1) * 2654435761 + k * 40503) >>> 0) % 1000 / 1000;
+    if (!planes && (b.c || eave - base > 7) && A > 60 && ring.length <= 60) {
+      addParapet(walls, ring, eave, b.c ? 0.8 : 0.5, wc, rc);
+      if (A > 250 && (b.c || rnd(1) < 0.4)) {
+        const o = obb(ring);
+        const n = 1 + Math.floor(rnd(2) * 3);
+        for (let k = 0; k < n; k++) {
+          const du = (rnd(10 + k) - 0.5) * o.hl * 1.1, dv = (rnd(20 + k) - 0.5) * o.hw * 0.9;
+          const x = o.cx + o.ux * du - o.uz * dv, z = o.cz + o.uz * du + o.ux * dv;
+          const w = 1.6 + rnd(30 + k) * 3, d = 1.4 + rnd(40 + k) * 2.4, h = 1 + rnd(50 + k) * 1.8;
+          if (inRing(x, z, ring) && w < o.hw * 1.4) addBox(walls, x, z, w, d, eave, eave + h, o.ux, o.uz, k % 2 ? UNIT : UNIT2);
+        }
+      }
+    } else if (planes && (b.s === 'gabled' || b.s === 'hipped') && (win === 3 || b.c) && A > 50 && rnd(3) < 0.75) {
+      const o = obb(ring);
+      const du = (rnd(4) - 0.5) * o.hl * 0.9, x = o.cx + o.ux * du, z = o.cz + o.uz * du;
+      if (inRing(x, z, ring)) {
+        const hRoof = eave + roofAt(planes, x, z);
+        addBox(walls, x + o.uz * 0.5, z - o.ux * 0.5, 0.65, 0.65, hRoof - 1.2, hRoof + 0.9, o.ux, o.uz, rnd(5) < 0.6 ? BRICK : SOOT);
+      }
+    }
 
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }

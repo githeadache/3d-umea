@@ -11,6 +11,8 @@ export const FLIGHT = {
   sport: { tilt: 42 * RAD, climb: 11, yaw: 160 * RAD, drag: 0.27 },
 };
 export const RADIUS = 0.45;
+// Fri flygning (mus + tangentbord): fart i m/s och max acceleration
+export const FREE = { normal: { speed: 16, accel: 14 }, sport: { speed: 38, accel: 24 } };
 
 export function createDroneModel() {
   const g = new THREE.Group();
@@ -66,6 +68,35 @@ export class Drone {
   // input: { throttle, yaw, pitch, roll } i [-1,1], sport: bool
   // grid: byggnadskollision. Returnerar kollisionsstyrka (0 = ingen).
   update(dt, input, grid) {
+    if (input.free) this._free(dt, input);
+    else this._angle(dt, input);
+    return this._move(dt, grid);
+  }
+
+  // Fri flygning: flyg dit du siktar (aim = siktets lutning i radianer)
+  _free(dt, input) {
+    const f = input.sport ? FREE.sport : FREE.normal;
+    const { fwd, strafe, up, aim } = input.free;
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), cp = Math.cos(aim), sp = Math.sin(aim);
+    const want = new THREE.Vector3(
+      -sy * cp * fwd + cy * strafe * 0.75,
+      sp * fwd + up * 0.7,
+      -cy * cp * fwd - sy * strafe * 0.75,
+    );
+    if (want.lengthSq() > 1) want.normalize();
+    want.multiplyScalar(f.speed);
+    const acc = want.sub(this.vel).multiplyScalar(fwd || strafe || up ? 2.4 : 1.8);
+    if (acc.length() > f.accel) acc.setLength(f.accel);
+    this.vel.addScaledVector(acc, dt);
+    // Lutning för syns skull: tippa i accelerationens riktning
+    const aF = -sy * acc.x - cy * acc.z, aR = cy * acc.x - sy * acc.z;
+    const k = Math.min(1, dt * 6);
+    this.pitch += (THREE.MathUtils.clamp(Math.atan(aF / G) + this.speed * 0.006, -0.6, 0.6) - this.pitch) * k;
+    this.roll += (THREE.MathUtils.clamp(Math.atan(aR / G), -0.6, 0.6) - this.roll) * k;
+    this.throttle = THREE.MathUtils.clamp(fwd * 0.6 + up, -1, 1);
+  }
+
+  _angle(dt, input) {
     const f = input.sport ? FLIGHT.sport : FLIGHT.normal;
     const k = Math.min(1, dt * 7);
     this.pitch += (input.pitch * f.tilt - this.pitch) * k;
@@ -81,7 +112,9 @@ export class Drone {
     this.vel.z += (az - this.vel.z * f.drag) * dt;
     const targetVy = input.throttle * f.climb;
     this.vel.y += (targetVy - this.vel.y) * Math.min(1, dt * 3);
+  }
 
+  _move(dt, grid) {
     const prev = this.pos.clone();
     this.pos.addScaledVector(this.vel, dt);
 

@@ -30,6 +30,7 @@ const query = `
   way["natural"~"wood|scrub|grassland"](${bb});
   relation["landuse"~"forest|grass"](${bb}); relation["natural"~"wood"](${bb});
   way["railway"="rail"](${bb});
+  way["place"="square"](${bb}); way["amenity"="parking"](${bb});
   node["natural"="tree"](${bb}); way["natural"="tree_row"](${bb});
 );
 out geom;
@@ -45,6 +46,8 @@ const LIM = {
   x0: (BBOX.w - ORIGIN.lon) * kx, x1: (BBOX.e - ORIGIN.lon) * kx,
   z0: -(BBOX.n - ORIGIN.lat) * kz, z1: -(BBOX.s - ORIGIN.lat) * kz,
 };
+
+const inCore = (x, z) => (x / 1050) ** 2 + ((z + 180) / 560) ** 2 < 1;
 
 function hash(n) {
   n = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); n ^= n >>> 13; n = Math.imul(n, 0xc2b2ae35); n ^= n >>> 16;
@@ -241,6 +244,9 @@ function makeBuilding(el, ring, holes, idx, lm) {
   if (lm?.rc) rc = lm.rc;
 
   let wt = mat === 'glass' ? 2 : isShed ? 0 : isHouse ? 3 : 1;
+  const [ccx, ccz] = centroid(ring);
+  const core = inCore(ccx, ccz);
+  if (wt === 1 && core && !isHouse && (levels ?? 3) >= 2 && ['yes', 'apartments', 'commercial', 'retail', 'office', 'hotel', 'residential', 'mixed_use'].includes(kind) && hash(seed + 21) < 0.8) wt = 5;
   if (lm?.wt != null) wt = lm.wt;
 
   const b = { r: ring, b: r1(base), e: r1(eave), t: r1(top), s: shape === 'flat' ? undefined : shape, wc, rc, wt: wt === 1 ? undefined : wt };
@@ -248,6 +254,7 @@ function makeBuilding(el, ring, holes, idx, lm) {
   if (t['roof:orientation'] === 'across') b.o = 1;
   if (levels && eave - base > 0) b.fh = r1((eave - base) / levels);
   if (lm) b.n = t.name || lm.match;
+  if (core) b.c = 1;
   return b;
 }
 
@@ -315,7 +322,7 @@ const roadWidth = {
   service: 4, pedestrian: 5, footway: 2.5, cycleway: 2.5, path: 2, steps: 2, track: 3,
 };
 
-const out = { origin: ORIGIN, bounds: LIM, buildings: [], roads: [], water: [], green: [], rail: [], trees: [] };
+const out = { origin: ORIGIN, bounds: LIM, buildings: [], roads: [], water: [], green: [], rail: [], trees: [], paved: [], lamps: [], cars: [] };
 const outlines = [], parts = [], treeNodes = [], treeRows = [], parks = [], noTree = [];
 
 for (const el of data.elements) {
@@ -325,11 +332,15 @@ for (const el of data.elements) {
   if (t.building && t.building !== 'no') { outlines.push(el); continue; }
   if (t.natural === 'tree_row' && el.geometry) { treeRows.push(el.geometry.map(proj)); continue; }
   if (t.highway && el.type === 'way' && el.geometry) {
+    if (t.area === 'yes' && t.highway === 'pedestrian') { for (const r of ringsOf(el)) out.paved.push({ r: clipRing(r), k: 'sq' }); continue; }
     const w = roadWidth[t.highway];
     if (!w) continue;
-    out.roads.push({ p: el.geometry.map(proj), w, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined });
+    out.roads.push({ p: el.geometry.map(proj), w, k: t.highway, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined });
   } else if (t.railway === 'rail' && el.geometry) {
     out.rail.push({ p: el.geometry.map(proj), b: t.bridge === 'yes' ? 1 : undefined });
+  } else if (t.place === 'square' || t.amenity === 'parking') {
+    if (t.amenity === 'parking' && t.parking && t.parking !== 'surface') continue;
+    for (const r of ringsOf(el)) { const c = clipRing(r); if (c.length >= 3) out.paved.push({ r: c, k: t.place === 'square' ? 'sq' : 'pk' }); }
   } else if (t.natural === 'water' || t.waterway === 'riverbank') {
     for (const r of ringsOf(el)) { const c = clipRing(r); if (c.length >= 3) out.water.push({ r: c, holes: holesOf(el).map(clipRing).filter((h) => h.length >= 3) }); }
   } else {
@@ -356,8 +367,21 @@ const partGrid = new Map();
 const gk = (x, z) => `${Math.floor(x / 50)},${Math.floor(z / 50)}`;
 for (const p of partRecs) { const k = gk(p.c[0], p.c[1]); if (!partGrid.has(k)) partGrid.set(k, []); partGrid.get(k).push(p); }
 
-let idx = 0, hidden = 0;
+let idx = 0, hidden = 0, dupes = 0, skippedParts = 0;
 const outlineOf = new Map();
+const builtGrid = new Map();
+function isDuplicate(r) {
+  const [cx, cz] = centroid(r), A = Math.abs(area(r));
+  for (const o of builtGrid.get(gk(cx, cz)) || []) {
+    if (Math.abs(o.A - A) < A * 0.15 && Math.hypot(o.c[0] - cx, o.c[1] - cz) < 2) return true;
+  }
+  return false;
+}
+function remember(r) {
+  const c = centroid(r), k = gk(c[0], c[1]);
+  if (!builtGrid.has(k)) builtGrid.set(k, []);
+  builtGrid.get(k).push({ c, A: Math.abs(area(r)) });
+}
 for (const el of outlines) {
   const holes = holesOf(el);
   for (const r of ringsOf(el)) {
@@ -370,10 +394,14 @@ for (const el of outlines) {
         for (const p of partGrid.get(`${gx},${gz}`) || []) if (pip(p.c[0], p.c[1], r)) { covered += p.A; inside.push(p); }
     const lm = lmFor(el);
     if (lm) usedLm.add(lm.match);
-    for (const p of inside) outlineOf.set(p, { el, lm });
+    const rec = { el, lm, b: null };
+    for (const p of inside) outlineOf.set(p, rec);
     if (covered > A * 0.4) { hidden++; continue; }
+    if (isDuplicate(r)) { dupes++; continue; }
     const b = makeBuilding(el, r, holes.filter((h) => h.length >= 3), idx++, lm);
     if (b) {
+      rec.b = b;
+      remember(r);
       out.buildings.push(b);
       if (lm?.tower) out.buildings.push(towerFor(b, lm.tower));
     }
@@ -389,8 +417,12 @@ for (const p of partRecs) {
   if (p.el.tags['building:levels']) tags['building:levels'] = p.el.tags['building:levels'];
   const lm = parent?.lm ? { ...parent.lm, h: undefined, e: undefined, s: p.el.tags['roof:shape'] ? undefined : parent.lm.s, tower: undefined, rh: undefined } : null;
   const b = makeBuilding({ ...p.el, tags }, p.r, [], idx++, lm);
-  if (b) out.buildings.push(b);
+  // Konturen finns kvar och delen sticker inte upp ovanför den → dela samma väggar = flimmer
+  if (b && parent?.b && b.t <= parent.b.t + 0.3) { skippedParts++; continue; }
+  if (b && isDuplicate(p.r)) { skippedParts++; continue; }
+  if (b) { remember(p.r); out.buildings.push(b); }
 }
+console.log(`  dubbletter borttagna ${dupes}, överlappande delar borttagna ${skippedParts}`);
 console.log(`Byggnader ${out.buildings.length} (dolda konturer ${hidden}, delar ${partRecs.length}), landmärken ${usedLm.size}/${LANDMARKS.length}`);
 const missing = LANDMARKS.filter((l) => !usedLm.has(l.match)).map((l) => l.match);
 if (missing.length) console.log('  ej hittade:', missing.join(', '));
@@ -489,6 +521,75 @@ for (const g of out.green) {
   }
 }
 console.log(`Träd ${out.trees.length / 4}: karterade ${mapped}, alléer ${rows}, parker ${parkTrees}, skog ${out.trees.length / 4 - mapped - rows - parkTrees}`);
+
+// ---------- Gatlyktor och bilar i centrum ----------
+function inBuildingOrWater(x, z) {
+  for (const it of blockGrid.get(bk(x, z)) || []) if (it.poly && pip(x, z, it.poly)) return true;
+  return false;
+}
+const lampGrid = new Map();
+const lampNear = (x, z, d) => {
+  const gx = Math.floor(x / 20), gz = Math.floor(z / 20);
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const p of lampGrid.get(`${gx + i},${gz + j}`) || []) if (Math.hypot(p[0] - x, p[1] - z) < d) return true;
+  return false;
+};
+const LAMP_ROADS = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'pedestrian', 'trunk']);
+const CAR_ROADS = new Set(['secondary', 'tertiary', 'residential', 'unclassified', 'living_street']);
+const CAR_COLORS = 9;
+let sn = 7;
+for (const rd of out.roads) {
+  if (rd.b) continue;
+  const lamps = LAMP_ROADS.has(rd.k), cars = CAR_ROADS.has(rd.k);
+  if (!lamps && !cars) continue;
+  let total = 0;
+  for (let i = 1; i < rd.p.length; i++) total += Math.hypot(rd.p[i][0] - rd.p[i - 1][0], rd.p[i][1] - rd.p[i - 1][1]);
+  let acc = 0, nextLamp = 8 + hash(sn++) * 10, nextCar = 12, side = 1;
+  for (let i = 1; i < rd.p.length; i++) {
+    const a = rd.p[i - 1], b = rd.p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 0.1) continue;
+    const dx = (b[0] - a[0]) / L, dz = (b[1] - a[1]) / L, nx = -dz, nz = dx;
+    const ang = Math.atan2(dx, dz);
+    if (lamps) while (nextLamp < acc + L) {
+      const t = nextLamp - acc, off = (rd.w / 2 + 1.8) * side;
+      const x = a[0] + dx * t + nx * off, z = a[1] + dz * t + nz * off;
+      if (inCore(x, z) && !lampNear(x, z, 14) && !blocked(x, z)) {
+        out.lamps.push(Math.round(x * 10) / 10, Math.round(z * 10) / 10, Math.round(((ang + (side > 0 ? Math.PI / 2 : -Math.PI / 2)) * 180) / Math.PI));
+        const k = `${Math.floor(x / 20)},${Math.floor(z / 20)}`; if (!lampGrid.has(k)) lampGrid.set(k, []); lampGrid.get(k).push([x, z]);
+      }
+      nextLamp += 28; side = -side;
+    }
+    if (cars) while (nextCar < acc + L) {
+      const t = nextCar - acc;
+      if (nextCar < total - 12) for (const sd of [1, -1]) {
+        if (hash(sn++) > 0.35) continue;
+        const off = (rd.w / 2 - 1.1) * sd;
+        const x = a[0] + dx * t + nx * off, z = a[1] + dz * t + nz * off;
+        if (inCore(x, z) && !inBuildingOrWater(x, z)) out.cars.push(Math.round(x * 10) / 10, Math.round(z * 10) / 10, Math.round(ang * 100), Math.floor(hash(sn++) * CAR_COLORS));
+      }
+      nextCar += 5.6 + hash(sn++) * 1.5;
+    }
+    acc += L;
+  }
+}
+console.log(`  bilar längs gator ${out.cars.length / 4}`);
+// Parkeringsplatser: rader med bilar
+for (const pk of out.paved) {
+  if (pk.k !== 'pk') continue;
+  const r = pk.r, box = obb(r);
+  if (!box) continue;
+  const [cx, cz] = centroid(r);
+  if (!inCore(cx, cz)) continue;
+  const ang = Math.atan2(box.ux, box.uz);
+  for (let u = -box.hl + 1.3; u < box.hl - 1.3; u += 2.6)
+    for (let v = -box.hw + 2.6; v < box.hw - 2.6; v += 11) for (const dv of [0, 5.4]) {
+      const vv = v + dv;
+      if (vv > box.hw - 2.6) continue;
+      const x = cx + box.ux * u - box.uz * vv, z = cz + box.uz * u + box.ux * vv;
+      if (hash(sn++) > 0.55 || !inCore(x, z) || !pip(x, z, r) || inBuildingOrWater(x, z)) continue;
+      out.cars.push(Math.round(x * 10) / 10, Math.round(z * 10) / 10, Math.round((ang + Math.PI / 2) * 100), Math.floor(hash(sn++) * CAR_COLORS));
+    }
+}
+console.log(`Gatlyktor ${out.lamps.length / 3}, bilar ${out.cars.length / 4}, torg/parkeringar ${out.paved.length}`);
 
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });
 await writeFile(new URL('../data/umea.json', import.meta.url), JSON.stringify(out));

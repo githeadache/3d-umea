@@ -22,6 +22,19 @@ Byggd med three.js + WebXR, stadsmodellen genereras från OpenStreetMap.
 - **Träd:** ~14 000 – alla karterade enskilda träd (mest björk), alléer, utspridda träd i parker och på
   kyrkogårdar (undviker gångvägar, hus och planer) och skog i utkanten. Fyra typer: björk, lövträd, gran, poppel.
 
+### Centrumkärnan
+
+Inom centrumfyrkanten kring Rådhustorget finns extra detaljer: ~580 gatlyktor, ~4 000 parkerade bilar längs
+gatorna och på parkeringsplatser, streckade mittlinjer, torg och gågator i sten, skyltfönster i
+bottenvåningarna, takbrädd och ventilationsaggregat på platta tak samt skorstenar på sadeltak.
+
+### Flimmer
+
+Markskikten (mark, gräs, vatten, torg, vägar) ligger bara centimeter ovanför varandra, vilket ger
+z-fighting (flimmer) på avstånd eftersom djupbufferten inte kan skilja dem åt. De ritas därför utan
+djupskrivning i fast ordning. Fönstermönstret tonas ut innan fönstren blir mindre än en pixel (mot moaré),
+och byggnadsdelar som sammanfaller med sin grundkontur tas bort.
+
 ## Ringbanan (valfri)
 
 Som standard flyger du fritt och tittar dig omkring. Tryck **T** (klicka vänster spak i VR, X/□ på handkontroll)
@@ -34,19 +47,22 @@ bästa tid sparas i headsetet. B/Y (R på tangentbordet) startar om.
 
 | | Quest | Mus + tangentbord | Handkontroll |
 |---|---|---|---|
-| Gas upp/ned | vänster spak ↑↓ | Space/E / Q | vänster spak ↑↓ |
-| Gir / titta åt sidan | vänster spak ←→ | musen ←→ (eller pilar ←→) | vänster spak ←→ |
-| Titta upp/ned | huvudet | musen ↑↓ | – |
-| Framåt/bakåt | höger spak ↑↓ | W / S | höger spak ↑↓ |
-| Sidled | höger spak ←→ | A / D | höger spak ←→ |
-| Sportläge | avtryckare | Shift | RT/LT |
+| Gasa framåt (dit du siktar) | höger spak ↑ | **pil upp** / W | höger spak ↑ |
+| Backa / bromsa | höger spak ↓ | pil ned / S | höger spak ↓ |
+| Sikta / sväng | vänster spak ←→ | musen | vänster spak ←→ |
+| Sikta upp/ned | huvudet | musen ↑↓ | – |
+| Sidled | höger spak ←→ | ← / → eller A / D | höger spak ←→ |
+| Upp/ned | vänster spak ↑↓ | Space/E / Q | vänster spak ↑↓ |
+| Sportläge / snabbt | avtryckare | Shift | RT/LT |
 | Byt kamera (FPV / tredje person) | A / X | C | Y / △ |
 | Ringbanan på/av | vänster spak-klick | T | X / □ |
 | Återställ | B / Y | R | Back |
 
-På datorn: klicka i bilden för att låsa musen (Esc släpper), eller dra med nedtryckt musknapp.
+På datorn flyger du fritt: klicka i bilden för att låsa musen (Esc släpper), sikta med musen och gasa med pil upp –
+drönaren flyger dit siktet pekar, även uppåt och nedåt. Släpper du tangenterna bromsar den in och svävar.
+I FPV visas ett sikte mitt i bilden. Quest och handkontroll använder drönarstyrning (mode 2).
 
-Drönaren flyger i "angle mode" med höjdhållning: släpp spakarna så planar den ut och svävar.
+Med spakar flyger drönaren i "angle mode" med höjdhållning: släpp spakarna så planar den ut och svävar.
 I VR hålls horisonten alltid rak (kameran följer bara position och gir) för att minska åksjuka.
 
 ## Köra lokalt
@@ -77,6 +93,7 @@ Data © OpenStreetMap-bidragsgivare, ODbL.
 - `src/city.js` – mark, vägar, broar, älven, grönytor
 - `src/buildings.js` – hus, takformer, fönster-shader, kollision
 - `src/trees.js` – instansierade träd
+- `src/props.js` – gatlyktor och bilar
 - `src/drone.js` – drönarmodell och flygfysik
 - `src/course.js` – ringbanan, tidtagning och rekord
 - `src/input.js` – Quest-kontroller, gamepad, tangentbord

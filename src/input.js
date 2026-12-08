@@ -49,11 +49,13 @@ export class Input {
 
     // Tangentbord
     const k = this.keys;
-    // WASD flyger åt det håll du tittar, Space/E upp, Q ned, pilar ←→ svänger
-    s.pitch += (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-    s.roll += (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
-    s.throttle += (k.has('Space') || k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
-    s.yaw += (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
+    // Fri flygning: musen siktar, pil upp/W gasar åt siktet, pil ned/S backar,
+    // ←→/A D i sidled, Space/E upp, Q ned
+    const kb = {
+      fwd: (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
+      strafe: (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0),
+      up: (k.has('Space') || k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0),
+    };
     this.look = { dx: this.mouse.dx, dy: this.mouse.dy };
     this.mouse.dx = this.mouse.dy = 0;
     s.sport ||= k.has('ShiftLeft') || k.has('ShiftRight');
@@ -103,6 +105,9 @@ export class Input {
     }
 
     for (const key of ['throttle', 'yaw', 'pitch', 'roll']) s[key] = Math.max(-1, Math.min(1, s[key]));
+    // Utan VR och utan att spakarna används styr mus + tangentbord fritt
+    const sticks = Math.abs(s.throttle) + Math.abs(s.yaw) + Math.abs(s.pitch) + Math.abs(s.roll);
+    if (!session && sticks < 0.05) s.free = { ...kb, aim: this.aim ?? 0 };
     this._held = now;
     this.state = s;
     return s;

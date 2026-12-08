@@ -36,12 +36,13 @@ const skyDome = new THREE.Mesh(
     fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float h = clamp(normalize(vP).y * 2.2, 0.0, 1.0); gl_FragColor = vec4(mix(horizon, top, h), 1.0); }',
   }),
 );
-skyDome.renderOrder = -1;
+skyDome.renderOrder = -10;
 scene.add(skyDome);
 
 // Spelarens rigg: följer drönaren. Kameran är barn så att VR-huvudet rör sig fritt i riggen.
 const rig = new THREE.Group();
-const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.1, 4000);
+const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.2, 4000);
+const crosshair = document.getElementById('crosshair');
 rig.add(camera);
 scene.add(rig);
 
@@ -151,7 +152,7 @@ function updateCamera(dt) {
     rig.position.y += 0.15;
     rig.rotation.set(0, chaseYaw.v, 0);
     model.visible = false;
-    if (!inVR) camera.rotation.set(lookPitch - 0.05, 0, 0);
+    if (!inVR) camera.rotation.set(lookPitch, 0, 0);
   } else {
     // Kameran kretsar runt drönaren när man tittar upp/ned med musen
     const a = inVR ? 0.32 : THREE.MathUtils.clamp(0.32 - lookPitch, -0.35, 1.3);
@@ -220,12 +221,14 @@ renderer.setAnimationLoop((time) => {
   if (input.pressed.has('camera')) camMode = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
   if (input.pressed.has('reset')) resetDrone();
   if (input.pressed.has('course')) { course.setActive(!course.active); hudTimer = 0; }
-  // Musen: sidled svänger drönaren, upp/ned tittar
+  // Musen siktar: sidled svänger drönaren, upp/ned är siktets lutning (flygriktning)
   if (input.look && !renderer.xr.isPresenting) {
     drone.yaw -= input.look.dx * 0.0025;
     chaseYaw.v -= input.look.dx * 0.0025;
     lookPitch = THREE.MathUtils.clamp(lookPitch - input.look.dy * 0.0025, -1.3, 1.1);
   }
+  input.aim = lookPitch;
+  crosshair.style.display = !renderer.xr.isPresenting && camMode === 'fpv' ? 'block' : 'none';
 
   if (city) {
     // Fysiken i delsteg så att snabba flygningar inte går igenom väggar
