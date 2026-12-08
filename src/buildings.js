@@ -121,7 +121,7 @@ function wallMaterial() {
           vec3 glass = vec3(0.07, 0.09, 0.12) + vec3(0.06, 0.08, 0.1) * c.y;
           if (vWallUv.y < 0.0) {
             // Sockel under golvnivån (hus i sluttning)
-            col = base * 0.6; avg = col;
+            col = mix(vec3(0.2, 0.195, 0.185), base * 0.5, 0.25); avg = col;
           } else if (vWin > 4.5 && vWallUv.y < 1.0) {
             // Skyltfönster i bottenvåningen med skyltband ovanför
             float w = smoothstep(0.05, 0.08, c.x) * (1.0 - smoothstep(0.92, 0.95, c.x)) * smoothstep(0.08, 0.11, c.y) * (1.0 - smoothstep(0.74, 0.77, c.y));
@@ -405,13 +405,17 @@ export function buildBuildings(list) {
   const walls = new Buf(), roofs = new Buf();
   const colliders = [], extras = [];
   list.forEach((b, i) => {
-    const g = b.g || 0;
+    // Golvet ligger en sockel ovanför markens medelhöjd (b.g): ~0,65 m på bostäder och
+    // kontor, lägre på butiker (gatuplan), glashus och bodar. Sockeln går ned till
+    // lägsta marken i sluttningar.
+    const wt0 = b.wt ?? 1;
+    const P = wt0 === 0 ? 0.2 : wt0 === 5 ? 0.15 : wt0 === 2 ? 0.3 : 0.65;
+    const g = (b.g || 0) + P;
     floorBase = g;
     const ring = b.r;
     if (ring.length < 3) return;
     const holes = b.ho || [];
-    // Golvet på markens medelhöjd; fristående hus får sockel ned till lägsta marken
-    const base = b.b ? b.b + g : Math.min(g, b.gm ?? g) - 0.4, eave = Math.max(g + (b.b || 0) + 1, b.e + g), top = b.t + g;
+    const base = b.b ? b.b + g : Math.min(b.g || 0, b.gm ?? b.g ?? 0) - 0.4, eave = Math.max(g + (b.b || 0) + 1, b.e + g), top = b.t + g;
     const rh = top - eave;
     const planes = b.s && rh > 0.3 ? roofPlanes(ring, b.s, rh, b.o) : null;
     // Liten nyansvariation så att lika hus inte ser kopierade ut
@@ -430,7 +434,7 @@ export function buildBuildings(list) {
       const trim = lin(b.tc || '#efeae0');
       const plinth = wc.clone().multiplyScalar(0.55).lerp(lin('#6f6c66'), 0.5);
       addBand(walls, ring, eave - (planes ? 0.45 : 0.6), eave + (planes ? 0.02 : 0.25), planes ? 0.35 : 0.25, trim);
-      addBand(walls, ring, base - 0.5, base + 0.85, 0.07, plinth, false);
+      addBand(walls, ring, base, g + 0.15, 0.07, plinth, false);
       if (win !== 2 && eave - base > 7) addBand(walls, ring, base + fh - 0.12, base + fh + 0.1, 0.08, trim);
     }
     if (b.sg) {
