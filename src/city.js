@@ -4,6 +4,7 @@ import { buildTrees } from './trees.js';
 import { buildLamps, buildCars, buildCabs, buildMills, buildPortals } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
+import { groundMaterial } from './ground.js';
 import { setTerrain, groundAt, terrainGeometry, hasTerrain, groundUv } from './terrain.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
@@ -406,11 +407,11 @@ export async function loadCity(renderer, url, version = '') {
   if (hasTerrain()) {
     // Stadsmark i datans område, omgiven av en sluttande kant ut mot horisonten
     const t = terrainGeometry();
-    const groundMat = groundTex ? new THREE.MeshLambertMaterial({ map: groundTex, color: new THREE.Color(1.18, 1.16, 1.1) }) : new THREE.MeshLambertMaterial({ color: '#8a8b7d' });
+    const groundMat = groundTex ? groundMaterial(groundTex, data, renderer) : new THREE.MeshLambertMaterial({ color: '#8a8b7d' });
     const terrain = new THREE.Mesh(t, groundMat);
     terrain.renderOrder = LAYER.ground; terrain.userData.keep = true;
     group.add(terrain);
-    group.add(apron(data.terrain, groundTex));
+    group.add(apron(data.terrain, groundTex, groundTex && groundMaterial(groundTex, data, renderer, THREE.DoubleSide)));
   } else {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#6d7a5a' }));
     ground.renderOrder = LAYER.ground;
@@ -531,7 +532,7 @@ export async function loadCity(renderer, url, version = '') {
 }
 
 // Mark utanför datans område: från terrängens kant ut mot horisonten
-function apron(t, tex) {
+function apron(t, tex, gmat) {
   const { nx, nz, x0, z0, step, h } = t;
   const loop = [];
   for (let i = 0; i < nx; i++) loop.push([i, 0]);
@@ -559,7 +560,7 @@ function apron(t, tex) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   g.computeVertexNormals();
   // Med satellitbild: kantpixlarna dras ut mot horisonten (sömlöst)
-  const m = new THREE.Mesh(g, tex ? new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const m = new THREE.Mesh(g, tex ? gmat : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   m.renderOrder = LAYER.ground;
   return m;
 }

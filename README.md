@@ -62,6 +62,11 @@ med snurrande vingar.
 
 Marken är en satellitbild: Sentinel-2 cloudless 2016 av EOX (s2maps.eu), CC BY 4.0, *Contains modified Copernicus
 Sentinel data 2016*. Upplösningen är ~10 m, så vägar, vatten, torg och idrottsplaner ritas skarpt ovanpå.
+Satellitbilden färgkorrigeras i shadern (den beige stadstonen dras mot grått, allt lite mattare) och
+används mest på avstånd. Nära ritas marken med egna texturer efter OSM:s marktäcke (`src/ground.js`):
+skogsbotten, åker med fåror, villaområden med gräsmattor, grus i industriområden och myr. Klasserna
+ritas som mjuka masker i satellitbildens upplösning; texturerna läses i två skalor för att dölja
+rutmönstret och tar ljushet och lite ton från satellitbilden. Övrig mark får en fin detaljtextur.
 Husen står på markens medelhöjd i sitt fotavtryck, med sockel ned till lägsta punkten i sluttningar.
 
 ## Mark, torg och fasader

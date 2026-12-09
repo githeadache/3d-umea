@@ -332,6 +332,17 @@ const HCACHE = new URL('./.cache/hotels.json', import.meta.url);
 let hraw = process.argv.includes('--refresh') ? null : await readFile(HCACHE, 'utf8').catch(() => null);
 if (!hraw) { hraw = await fetchOverpass(`[out:json][timeout:60];nwr["tourism"="hotel"](${bb});out center tags;`); await writeFile(HCACHE, hraw); }
 const hotels = JSON.parse(hraw).elements.filter((e) => e.tags?.name);
+// Marktäcke (åker, villaområden, industri, myr) – egen fråga, cachad separat
+const CCACHE = new URL('./.cache/cover.json', import.meta.url);
+let craw = process.argv.includes('--refresh') ? null : await readFile(CCACHE, 'utf8').catch(() => null);
+if (!craw) {
+  craw = await fetchOverpass(`[out:json][timeout:180];(
+    nwr["landuse"~"^(farmland|meadow|farmyard|residential|allotments|industrial|commercial|retail|railway|construction|brownfield|quarry|forest)$"](${bb});
+    nwr["natural"~"^(wetland|heath|wood|scrub|grassland|bare_rock|sand)$"](${bb});
+  );out geom;`);
+  await writeFile(CCACHE, craw);
+}
+const coverEls = JSON.parse(craw).elements;
 console.log('Element:', data.elements.length);
 
 const ringsOf = (el) => {
@@ -727,6 +738,25 @@ for (const b of out.buildings) {
     out.urban.push(-RAD + i * C, -RAD + j * C, -RAD + e * C, t); i = e;
   }
   console.log(`Stadsmark i centrum: ${out.urban.length / 4} rader (trottoarer och Rådhustorget)`);
+}
+// ---------- Marktäcke för terrängens texturer ----------
+// 1 skog, 2 åker/äng, 3 bostäder/trädgård, 4 industri/hårdgjort, 5 myr/hed
+{
+  const CL = { forest: 1, wood: 1, scrub: 1, farmland: 2, meadow: 2, grassland: 2, farmyard: 3, residential: 3, allotments: 3,
+    industrial: 4, commercial: 4, retail: 4, railway: 4, construction: 4, brownfield: 4, quarry: 4, bare_rock: 4, sand: 4, wetland: 5, heath: 5 };
+  const simp = (r) => { const o = []; for (const p of r) { const q = o[o.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 4) o.push(p); } return o; };
+  out.cover = [];
+  for (const el of coverEls) {
+    const t = el.tags || {}, c = CL[t.landuse] || CL[t.natural];
+    if (!c || (el.type === 'way' && !el.geometry) || (el.type === 'relation' && !el.members)) continue;
+    for (const r of ringsOf(el)) {
+      const k = simp(clipRing(r));
+      if (k.length >= 3 && Math.abs(k.reduce((s, p, i) => { const q = k[(i + 1) % k.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) > 400)
+        out.cover.push([c, ...k.flatMap((p) => [Math.round(p[0]), Math.round(p[1])])]);
+    }
+  }
+  out.cover.sort((a, b) => a[0] - b[0]);
+  console.log(`Marktäcke: ${out.cover.length} ytor`);
 }
 const pieces = (arr) => arr.flatMap(splitPoly);
 const nG = out.green.length, nP = out.paved.length;
