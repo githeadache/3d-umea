@@ -103,7 +103,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=20';
+const DATA_VERSION = '?v=21';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -250,7 +250,7 @@ renderer.setAnimationLoop((time) => {
     viewDist = VIEW_STEPS[(i + 1) % VIEW_STEPS.length]; viewChosen = true; applyView();
     course.message = { text: `Sikt ${viewDist} m`, ttl: 2 }; hudTimer = 0;
   }
-  if (input.pressed.has('camera')) camMode = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
+  if (input.pressed.has('camera') && !city?.bus?.riding) camMode = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
   if (input.pressed.has('reset')) resetDrone();
   if (input.pressed.has('course')) { course.setActive(!course.active); hudTimer = 0; }
   // Musen siktar: sidled svänger drönaren, upp/ned är siktets lutning (flygriktning)
@@ -276,7 +276,7 @@ renderer.setAnimationLoop((time) => {
     closeHelp();
     const cur = bus.riding ? bus.riding.li : -1;
     const ln = bus.ride((cur + 1) % bus.lines.length, drone.pos);
-    bus.lookYaw = 0; lookPitch = -0.05;
+    bus.lookYaw = 0; lookPitch = bus.view === 'chase' ? -0.32 : -0.08;
     course.message = { text: `Buss ${ln.ref} – luta dig tillbaka (J byter linje)`, ttl: 3 }; hudTimer = 0;
   }
   if (bus?.riding && (input.pressed.has('next') || input.pressed.has('prev'))) {
@@ -284,6 +284,12 @@ renderer.setAnimationLoop((time) => {
     const ln = bus.ride(li, drone.pos);
     bus.lookYaw = 0;
     course.message = { text: `Buss ${ln.ref}`, ttl: 2 }; hudTimer = 0;
+  }
+  // C i bussen: växla mellan vy bakom bussen och förarplatsen
+  if (bus?.riding && input.pressed.has('camera')) {
+    const v = bus.toggleView();
+    lookPitch = v === 'chase' ? -0.32 : -0.08; bus.lookYaw = 0;
+    course.message = { text: v === 'chase' ? 'Vy: bakom bussen' : 'Vy: förarplatsen', ttl: 2 }; hudTimer = 0;
   }
   if (bus && input.pressed.has('lines')) {
     bus.setLinesVisible(!bus.linesVisible);
@@ -294,7 +300,7 @@ renderer.setAnimationLoop((time) => {
   // Autopilot när ingen styr på 10 s (inte under ringbanan)
   const f = inp.free;
   const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view'];
-  const steering = [...input.pressed].some((k) => !menuKeys.includes(k)) ||
+  const steering = [...input.pressed].some((k) => !menuKeys.includes(k) && !(k === 'camera' && bus?.riding)) ||
     Math.abs(inp.throttle) + Math.abs(inp.yaw) + Math.abs(inp.pitch) + Math.abs(inp.roll) > 0.05 ||
     (f && (f.fwd || f.strafe || f.up));
   const active = steering || (input.look && (input.look.dx || input.look.dy));
@@ -309,7 +315,7 @@ renderer.setAnimationLoop((time) => {
   for (const name of bus?.events || []) { course.message = { text: name, ttl: 4 }; hudTimer = 0; }
   if (bus?.riding) {
     if (input.look && !renderer.xr.isPresenting) bus.lookYaw = THREE.MathUtils.clamp((bus.lookYaw || 0) - input.look.dx * 0.0025, -2.6, 2.6);
-    bus.seat(drone);
+    bus.seat(drone, dt);
     drone.yaw += bus.lookYaw || 0;
   } else if (tour?.on) {
     tour.xr = renderer.xr.isPresenting;

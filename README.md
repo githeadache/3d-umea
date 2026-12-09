@@ -157,10 +157,11 @@ i ordning. Varje linje ritas som ett färgat band på gatan; där flera linjer d
 bredvid varandra, och på avstånd breddas de så att de syns som en linjekarta från luften. Linjerna 1, 5,
 8 och 9 har sina färger från OSM, övriga färger är egna val. Vid hållplatserna står skyltar med
 linjenumren och väderskydd. Två bussar per linje kör i högerfilen, saktar in i kurvor och stannar vid
-varje hållplats; där linjen lämnar kartan vänder bussen och kör tillbaka.
+varje hållplats; där linjen lämnar kartan vänder bussen och kör tillbaka. Bussar åt samma håll köar
+bakom varandra med ~4 m lucka.
 
 **J** (vänster grepp i VR, LB på handkontroll) – åk med närmaste buss på nästa linje. J eller N/B byter
-linje, musen tittar runt och styrning kliver av. **L** visar/döljer linjebanden.
+linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatsen, musen tittar runt och styrning kliver av. **L** visar/döljer linjebanden.
 
 ## Autopilot
 

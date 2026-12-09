@@ -277,7 +277,8 @@ export function buildBus(data, { bridgeHeight }) {
   lines.forEach((ln, li) => {
     const total = ln.tracks.reduce((s, t) => s + t.len, 0);
     for (let k = 0; k < PER_LINE; k++) {
-      let s = (total * k) / PER_LINE, ti = 0;
+      // Utspridda startlägen (olika linjer börjar ofta vid samma ändhållplats)
+      let s = ((total * k) / PER_LINE + li * 173) % total, ti = 0;
       while (ti < ln.tracks.length - 1 && s > ln.tracks[ti].len) { s -= ln.tracks[ti].len; ti++; }
       const tr = ln.tracks[ti];
       const next = tr.stops.findIndex((st) => st.s > s + 5);
@@ -290,7 +291,43 @@ export function buildBus(data, { bridgeHeight }) {
   buses.forEach((b, i) => band.setColorAt(i, new THREE.Color(lines[b.li].col)));
   for (const m of [body, band]) { m.frustumCulled = false; group.add(m); }
 
-  const A = {}, F = {}, R = {};
+  // Förarplatsen: instrumentbräda, ratt, stolpar och tak (lokalt, fronten mot +z, föraren på +x)
+  const cockpit = new THREE.Mesh(merge([
+    paint(new THREE.BoxGeometry(2.45, 0.5, 0.75).translate(0, 1.3, BUS_LEN / 2 - 0.42), '#2a2e33'),
+    paint(new THREE.BoxGeometry(0.7, 0.3, 0.5).translate(0.65, 1.62, BUS_LEN / 2 - 0.75), '#1d2024'),
+    paint(new THREE.TorusGeometry(0.25, 0.03, 6, 18).rotateX(-1.0).translate(0.65, 1.78, BUS_LEN / 2 - 1.05), '#111'),
+    paint(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 5).rotateX(-1.0).translate(0.65, 1.6, BUS_LEN / 2 - 0.88), '#111'),
+    paint(new THREE.BoxGeometry(0.14, 1.7, 0.14).translate(1.2, 1.95, BUS_LEN / 2 - 0.08), '#dcdedc'),
+    paint(new THREE.BoxGeometry(0.14, 1.7, 0.14).translate(-1.2, 1.95, BUS_LEN / 2 - 0.08), '#dcdedc'),
+    paint(new THREE.BoxGeometry(2.5, 0.4, 0.2).translate(0, 2.85, BUS_LEN / 2 - 0.1), '#dcdedc'),
+    paint(new THREE.BoxGeometry(2.5, 0.05, 4).translate(0, 3.0, BUS_LEN / 2 - 2), '#c9ccc9'),
+    paint(new THREE.BoxGeometry(0.06, 0.75, 3).translate(1.24, 0.95, BUS_LEN / 2 - 1.7), '#dcdedc'),
+    paint(new THREE.BoxGeometry(0.06, 0.75, 3).translate(-1.24, 0.95, BUS_LEN / 2 - 1.7), '#dcdedc'),
+    paint(new THREE.BoxGeometry(0.06, 2.2, 0.08).translate(-0.2, 1.5, BUS_LEN / 2 - 1.6), '#f2c200'), // stång
+    paint(new THREE.BoxGeometry(0.55, 0.12, 0.55).translate(0.65, 1.05, BUS_LEN / 2 - 1.75), '#2b3d5c'), // förarstol
+    paint(new THREE.BoxGeometry(0.55, 0.7, 0.1).translate(0.65, 1.45, BUS_LEN / 2 - 2.0), '#2b3d5c'),
+  ]), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  cockpit.visible = false; cockpit.matrixAutoUpdate = false; cockpit.frustumCulled = false;
+  group.add(cockpit);
+
+  const A = {}, F = {}, R = {}, P = {};
+  // Avstånd (mitt till mitt) till närmaste buss framför på min egen väg, åt samma håll
+  function gapAhead(b, tr, bi) {
+    let best = Infinity;
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
+    buses.forEach((o, oi) => {
+      if (o === b) return;
+      const dx = o.pos.x - b.pos.x, dz = o.pos.z - b.pos.z;
+      if (Math.abs(dx) > 70 || Math.abs(dz) > 70) return;
+      if (Math.cos(o.yaw - b.yaw) < 0.3) return; // mötande eller korsande
+      const ahead = dx * fx + dz * fz;
+      if (ahead < 0 || (ahead < 0.5 && oi > bi)) return;
+      tr.at(b.s + ahead, P);
+      if (Math.hypot(P.x - o.pos.x, P.z - o.pos.z) > 3.2) return;
+      best = Math.min(best, ahead);
+    });
+    return best;
+  }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), one = new THREE.Vector3(1, 1, 1), zero = new THREE.Vector3(0, 0, 0);
   function speedLimit(tr, s) {
     // Kurvor: sänk farten efter hur mycket riktningen ändras de närmaste 8–24 m
@@ -304,15 +341,18 @@ export function buildBus(data, { bridgeHeight }) {
     }
     return Math.max(2.5, v);
   }
-  function step(b, dt) {
+  function step(b, dt, bi) {
     const ln = lines[b.li], tr = ln.tracks[b.ti];
     if (b.dwell > 0) { b.dwell -= dt; b.v = 0; return null; }
     const st = tr.stops[b.next];
     const dStop = st ? st.s - b.s : tr.len - b.s + 30;
     let target = Math.min(speedLimit(tr, b.s), Math.sqrt(2 * 1.1 * Math.max(0, dStop - 0.5)));
+    // Kö: håll 4 m lucka till bussen framför
+    const gap = gapAhead(b, tr, bi);
+    if (gap < 80) target = Math.min(target, Math.sqrt(2 * 2.0 * Math.max(0, gap - BUS_LEN - 4)));
     b.v = b.v < target ? Math.min(target, b.v + 1.2 * dt) : Math.max(target, b.v - 2.2 * dt);
     if (st && dStop < 1.2 && b.v < 0.6) { b.dwell = 9; b.next++; b.v = 0; return st.name; }
-    b.s += Math.max(b.v, st ? 0 : 1) * dt;
+    b.s += (target > 0.05 ? Math.max(b.v, st ? 0 : 1) : b.v) * dt;
     if (b.s >= tr.len) {
       // Slutet av linjen (eller kartan): fortsätt i motsatt riktning
       b.ti = (b.ti + 1) % ln.tracks.length;
@@ -322,12 +362,12 @@ export function buildBus(data, { bridgeHeight }) {
     return null;
   }
   const sys = {
-    group, lines, buses, riding: null, linesVisible: true,
+    group, lines, buses, riding: null, linesVisible: true, view: 'chase', cam: new THREE.Vector3(), camYaw: 0, camFresh: true,
     events: [],
     update(dt) {
       this.events.length = 0;
       buses.forEach((b, i) => {
-        const arrived = step(b, dt);
+        const arrived = step(b, dt, i);
         if (arrived && this.riding === b) this.events.push(arrived);
         const tr = lines[b.li].tracks[b.ti];
         tr.at(b.s + BUS_LEN * 0.3, F); tr.at(b.s - BUS_LEN * 0.3, R); tr.at(b.s, A);
@@ -335,8 +375,9 @@ export function buildBus(data, { bridgeHeight }) {
         b.pitch = Math.atan2(F.y - R.y, Math.hypot(F.x - R.x, F.z - R.z));
         b.pos.set((F.x + R.x) / 2, (F.y + R.y) / 2, (F.z + R.z) / 2);
         e.set(-b.pitch, b.yaw, 0);
-        m4.compose(b.pos, q.setFromEuler(e), this.riding === b ? zero : one);
+        m4.compose(b.pos, q.setFromEuler(e), this.riding === b && this.view === 'driver' ? zero : one);
         body.setMatrixAt(i, m4); band.setMatrixAt(i, m4);
+        if (this.riding === b) { cockpit.matrix.compose(b.pos, q, one); cockpit.matrixWorldNeedsUpdate = true; }
       });
       body.instanceMatrix.needsUpdate = true; band.instanceMatrix.needsUpdate = true;
       if (band.instanceColor) band.instanceColor.needsUpdate = true;
@@ -346,17 +387,34 @@ export function buildBus(data, { bridgeHeight }) {
     ride(li, p) {
       const cand = buses.filter((b) => b.li === li);
       cand.sort((a, b) => a.pos.distanceToSquared(p || a.pos) - b.pos.distanceToSquared(p || b.pos));
-      this.riding = cand[0];
+      this.riding = cand[0]; this.camFresh = true;
+      cockpit.visible = this.view === 'driver';
       ribbons.userData.only.value = li;
       return lines[li];
     },
-    stopRide() { this.riding = null; ribbons.userData.only.value = -1; },
-    // Kameran vid framrutan, lite till höger om mitten (passagerarplatsen längst fram)
-    seat(drone) {
+    stopRide() { this.riding = null; ribbons.userData.only.value = -1; cockpit.visible = false; },
+    toggleView() { this.view = this.view === 'chase' ? 'driver' : 'chase'; cockpit.visible = !!this.riding && this.view === 'driver'; this.camFresh = true; return this.view; },
+    // Kameran: 'chase' = snett bakom och ovanför bussen (mjukt följande), 'driver' = förarplatsen
+    seat(drone, dt = 0.016) {
       const b = this.riding;
       const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
-      drone.pos.set(b.pos.x + fx * (BUS_LEN / 2 - 1.2) - fz * 0.5, b.pos.y + 2.55 + Math.sin(b.pitch) * (BUS_LEN / 2 - 1.2), b.pos.z + fz * (BUS_LEN / 2 - 1.2) + fx * 0.5);
-      drone.yaw = b.yaw + Math.PI;
+      if (this.view === 'driver') {
+        // Lokalt (0.65, 2.05, L/2 - 1.3): föraren sitter till vänster (lokal +x = vänster om färdriktningen)
+        const f = BUS_LEN / 2 - 1.3;
+        drone.pos.set(b.pos.x + fx * f + fz * 0.65, b.pos.y + 2.05 + Math.sin(b.pitch) * f, b.pos.z + fz * f - fx * 0.65);
+        drone.yaw = b.yaw + Math.PI;
+      } else {
+        let d = b.yaw - this.camYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+        this.camYaw = this.camFresh ? b.yaw : this.camYaw + d * (1 - Math.exp(-dt * 2.2));
+        const cx = Math.sin(this.camYaw), cz = Math.cos(this.camYaw);
+        const tx = b.pos.x - cx * 19 + cz * 2.5, tz = b.pos.z - cz * 19 - cx * 2.5;
+        const ty = Math.max(b.pos.y, groundAt(tx, tz)) + 7.5;
+        if (this.camFresh) this.cam.set(tx, ty, tz);
+        else this.cam.lerp({ x: tx, y: ty, z: tz }, 1 - Math.exp(-dt * 5));
+        drone.pos.copy(this.cam);
+        drone.yaw = this.camYaw + Math.PI;
+      }
+      this.camFresh = false;
       drone.vel.set(fx * b.v, 0, fz * b.v);
       drone.pitch = drone.roll = 0;
     },
