@@ -215,7 +215,10 @@ Bana, Återställ.
 | Sportläge / snabbt | avtryckare | Shift | RT/LT |
 | Byt kamera (FPV / tredje person) | A / X | C | Y / △ |
 | Ringbanan på/av | vänster spak-klick | T | X / □ |
-| Återställ | B / Y | R | Back |
+| Återställ | Y | R | Back |
+| Årstid (vår/sommar/höst/vinter) | B | Y | A / ✕ |
+| Åk buss / nästa linje | vänster grepp | J | LB |
+| Busslinjer på/av | – | L | – |
 
 På datorn flyger du fritt: klicka i bilden för att låsa musen (Esc släpper), sikta med musen och gasa med pil upp –
 drönaren flyger dit siktet pekar, även uppåt och nedåt. Släpper du tangenterna bromsar den in och svävar.
