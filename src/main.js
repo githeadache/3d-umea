@@ -103,7 +103,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=19';
+const DATA_VERSION = '?v=20';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -164,7 +164,7 @@ function updateCamera(dt) {
   const inVR = renderer.xr.isPresenting;
   const k = 1 - Math.exp(-dt * 4);
   // Vid ett konstverk ser man genom drönarens kamera, som på fotot
-  const mode = tour?.on && tour.phase === 'view' ? 'fpv' : camMode;
+  const mode = (tour?.on && tour.phase === 'view') || city?.bus?.riding ? 'fpv' : camMode;
   // Smidig gir för kameran så att svängar inte rycker
   let d = drone.yaw - chaseYaw.v;
   d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -232,12 +232,12 @@ function drawHud() {
   const msg = course.message;
   g.font = msg ? '700 28px system-ui, sans-serif' : '500 22px system-ui, sans-serif';
   g.fillStyle = msg ? '#ffd27a' : '#e9f2f8';
-  g.fillText(msg ? msg.text : tour?.on ? tour.hudText() : autopilot.on ? 'AUTOPILOT · åtta över centrum och Universitetet' : course.status(), 26, 188, 460);
+  g.fillText(msg ? msg.text : city?.bus?.riding ? city.bus.rideText() : tour?.on ? tour.hudText() : autopilot.on ? 'AUTOPILOT · åtta över centrum och Universitetet' : course.status(), 26, 188, 460);
   hudTex.needsUpdate = true;
 }
 
 window.__renderer = renderer; window.__scene = scene;
-window.__sim = { drone, course, autopilot, get tour() { return tour; }, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
+window.__sim = { drone, course, autopilot, get tour() { return tour; }, get city() { return city; }, setLook: (p) => { lookPitch = p; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((time) => {
@@ -268,17 +268,50 @@ renderer.setAnimationLoop((time) => {
     else { if (course.active) course.setActive(false); closeHelp(); tour.start(drone.pos); course.message = { text: 'Konstrundan – luta dig tillbaka', ttl: 3 }; }
     hudTimer = 0;
   }
+  // Bussar: J (Quest: vänster grepp) åker med / byter linje, L visar/döljer linjerna
+  const bus = city?.bus;
+  if (bus?.lines.length && input.pressed.has('bus')) {
+    if (tour?.on) tour.stop();
+    if (course.active) course.setActive(false);
+    closeHelp();
+    const cur = bus.riding ? bus.riding.li : -1;
+    const ln = bus.ride((cur + 1) % bus.lines.length, drone.pos);
+    bus.lookYaw = 0; lookPitch = -0.05;
+    course.message = { text: `Buss ${ln.ref} – luta dig tillbaka (J byter linje)`, ttl: 3 }; hudTimer = 0;
+  }
+  if (bus?.riding && (input.pressed.has('next') || input.pressed.has('prev'))) {
+    const n = bus.lines.length, li = (bus.riding.li + (input.pressed.has('next') ? 1 : n - 1)) % n;
+    const ln = bus.ride(li, drone.pos);
+    bus.lookYaw = 0;
+    course.message = { text: `Buss ${ln.ref}`, ttl: 2 }; hudTimer = 0;
+  }
+  if (bus && input.pressed.has('lines')) {
+    bus.setLinesVisible(!bus.linesVisible);
+    course.message = { text: bus.linesVisible ? 'Busslinjer visas' : 'Busslinjer dolda', ttl: 2 }; hudTimer = 0;
+  }
   if (tour?.on && input.pressed.has('next')) { tour.next(1); hudTimer = 0; }
   if (tour?.on && input.pressed.has('prev')) { tour.next(-1); hudTimer = 0; }
   // Autopilot när ingen styr på 10 s (inte under ringbanan)
   const f = inp.free;
-  const menuKeys = ['art', 'next', 'prev'];
-  const active = [...input.pressed].some((k) => !menuKeys.includes(k)) || (input.look && (input.look.dx || input.look.dy)) ||
+  const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view'];
+  const steering = [...input.pressed].some((k) => !menuKeys.includes(k)) ||
     Math.abs(inp.throttle) + Math.abs(inp.yaw) + Math.abs(inp.pitch) + Math.abs(inp.roll) > 0.05 ||
     (f && (f.fwd || f.strafe || f.up));
+  const active = steering || (input.look && (input.look.dx || input.look.dy));
+  // I bussen får man titta runt med musen; styrning (spakar, tangenter) kliver av
+  if (bus?.riding && steering) {
+    bus.stopRide(); drone.pos.y += 2; drone.vel.set(0, 0, 0);
+    course.message = { text: 'Du klev av bussen – J för att åka igen', ttl: 3 }; hudTimer = 0;
+  }
   if (tour?.on && active) { tour.stop(); course.message = { text: 'Konstrundan pausad – K för att fortsätta', ttl: 3 }; hudTimer = 0; }
-  const auto = city && autopilot.tick(dt, active, course.active || tour?.on);
-  if (tour?.on) {
+  const auto = city && autopilot.tick(dt, active, course.active || tour?.on || !!bus?.riding);
+  bus?.update(dt);
+  for (const name of bus?.events || []) { course.message = { text: name, ttl: 4 }; hudTimer = 0; }
+  if (bus?.riding) {
+    if (input.look && !renderer.xr.isPresenting) bus.lookYaw = THREE.MathUtils.clamp((bus.lookYaw || 0) - input.look.dx * 0.0025, -2.6, 2.6);
+    bus.seat(drone);
+    drone.yaw += bus.lookYaw || 0;
+  } else if (tour?.on) {
     tour.xr = renderer.xr.isPresenting;
     const want = tour.fly(dt, drone);
     lookPitch += (THREE.MathUtils.clamp(want, -1.2, 0.6) - lookPitch) * Math.min(1, dt * 2);

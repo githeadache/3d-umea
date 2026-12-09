@@ -15,8 +15,8 @@ const ORIGIN = { lat: 63.8258, lon: 20.2630 };
 const CACHE = new URL('./.cache/osm-raw.json', import.meta.url);
 
 const ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ];
@@ -388,7 +388,7 @@ for (const el of data.elements) {
     // Tunnlar (t.ex. gångtunnlarna under spåren vid stationen) ritas inte på marken;
     // mynningarna läggs ut efteråt. Passager genom hus (building_passage) ritas som vanligt.
     if (t.tunnel && t.tunnel !== 'building_passage' && t.tunnel !== 'no') { (out._tunnels ||= []).push({ p: el.geometry.map(proj), w: Math.max(3, w) }); continue; }
-    out.roads.push({ p: el.geometry.map(proj), w, k: t.highway, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined });
+    out.roads.push({ p: el.geometry.map(proj), w, k: t.highway, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined, _id: el.id });
     if (/esplanad|allé/i.test(t.name || '') && t.bridge !== 'yes') avenues.push({ p: el.geometry.map(proj), w, name: t.name });
   } else if (t.railway === 'rail' && el.geometry) {
     out.rail.push({ p: el.geometry.map(proj), b: t.bridge === 'yes' ? 1 : undefined });
@@ -1159,6 +1159,121 @@ console.log(`Gatlyktor ${out.lamps.length / 3}, bilar ${out.cars.length / 4}, to
   console.log(`Båtar ${out.boats.length / 5} vid ${nPiers} bryggor`);
 }
 
+// ---------- Busslinjer (Ultra, Umeås stadstrafik) ----------
+// Rutterna är OSM-relationer (route=bus) med vägarna i ordning och hållplatserna som noder.
+// Vägarna kedjas ihop till en linje per riktning, och den längsta sammanhängande biten inom
+// kartan behålls. Hållplatserna läggs ut som avstånd längs linjen. Linjefärgerna kommer från OSM
+// där de finns; övriga är egna val.
+{
+  const BCACHE = new URL('./.cache/bus.json', import.meta.url);
+  let braw = process.argv.includes('--refresh') ? null : await readFile(BCACHE, 'utf8').catch(() => null);
+  if (!braw) {
+    braw = await fetchOverpass(`[out:json][timeout:180];rel["route"="bus"]["network"="Ultra"](${bb})->.r;.r out geom;node(r.r);out;`);
+    await writeFile(BCACHE, braw);
+  }
+  const els = JSON.parse(braw).elements;
+  const nodeTags = new Map(els.filter((e) => e.type === 'node').map((e) => [e.id, e.tags || {}]));
+  const rels = els.filter((e) => e.type === 'relation' && e.tags?.ref);
+  // Bussgator som i OSM är gång- eller cykelbanor (där bussar får köra) ritas som gata
+  const busWays = new Set(rels.flatMap((r) => r.members.filter((m) => m.type === 'way' && !/platform/.test(m.role)).map((m) => m.ref)));
+  let widened = 0;
+  for (const r of out.roads) if (busWays.has(r._id) && ['footway', 'cycleway', 'path', 'service', 'pedestrian'].includes(r.k) && r.w < 6) { r.w = 6.5; r.k = 'service'; widened++; }
+  console.log(`  bussgator breddade: ${widened}`);
+  const COLOR = { 1: '#de2126', 2: '#1f6fc5', 3: '#8e44ad', 5: '#f68712', 7: '#13a89e', 8: '#96bf33', 9: '#f7c832', 80: '#6c7a89' };
+  const IN = 40;
+  const inside = ([x, z]) => x > LIM.x0 + IN && x < LIM.x1 - IN && z > LIM.z0 + IN && z < LIM.z1 - IN;
+  const same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1.5;
+  function chain(rel) {
+    const ways = rel.members.filter((m) => m.type === 'way' && m.geometry && !/platform/.test(m.role)).map((m) => m.geometry.filter(Boolean).map(proj));
+    const out = [];
+    for (let i = 0; i < ways.length; i++) {
+      let w = ways[i];
+      if (!out.length) {
+        const nx = ways[i + 1];
+        if (nx && (same(w[0], nx[0]) || same(w[0], nx[nx.length - 1]))) w = w.slice().reverse();
+        out.push(...w);
+        continue;
+      }
+      const last = out[out.length - 1];
+      if (same(last, w[w.length - 1]) || (!same(last, w[0]) && Math.hypot(last[0] - w[w.length - 1][0], last[1] - w[w.length - 1][1]) < Math.hypot(last[0] - w[0][0], last[1] - w[0][1]))) w = w.slice().reverse();
+      out.push(...(same(last, w[0]) ? w.slice(1) : w));
+    }
+    // Längsta sammanhängande bit inom kartan
+    let best = [], cur = [];
+    for (const p of out) {
+      if (inside(p)) cur.push(p);
+      else { if (cur.length > best.length) best = cur; cur = []; }
+    }
+    if (cur.length > best.length) best = cur;
+    return best;
+  }
+  function along(path, x, z) {
+    let best = null, acc = 0;
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
+      if (L < 0.01) continue;
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (L * L)));
+      const d = Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z);
+      if (!best || d < best.d) best = { d, s: acc + L * t };
+      acc += L;
+    }
+    return best;
+  }
+  function direction(rel) {
+    const path = chain(rel);
+    if (path.length < 2) return null;
+    const stops = [];
+    for (const m of rel.members) {
+      if (m.type !== 'node' || !/^stop/.test(m.role) || m.lat == null) continue;
+      const [x, z] = proj(m);
+      const q = along(path, x, z);
+      if (!q || q.d > 25) continue;
+      if (stops.length && q.s <= stops[stops.length - 1][0] + 20) continue;
+      stops.push([Math.round(q.s), nodeTags.get(m.ref)?.name || '']);
+    }
+    const platforms = rel.members.filter((m) => m.type === 'node' && /^platform/.test(m.role) && m.lat != null).map((m) => proj(m));
+    const to = (rel.tags.to || rel.tags.name.split('=>').pop() || '').trim();
+    return { p: path.flat().map(r1), s: stops, to, platforms };
+  }
+  out.bus = [];
+  const allPlatforms = [];
+  for (const ref of [...new Set(rels.map((r) => r.tags.ref))].sort((a, b) => a - b)) {
+    // Huvudvarianterna (inte "via Kungsgatan"), helst de med färg i OSM
+    const cand = rels.filter((r) => r.tags.ref === ref && !/via/i.test(r.tags.name || '')).sort((a, b) => (b.tags.colour ? 1 : 0) - (a.tags.colour ? 1 : 0));
+    if (!cand.length) continue;
+    const A = cand[0];
+    const B = cand.find((r) => r !== A && (r.tags.from || r.tags.name.split('=>')[1] || '').trim().startsWith((A.tags.to || A.tags.name.split('=>').pop()).trim().slice(0, 6)))
+      || cand.find((r) => r !== A);
+    const dirs = [A, B].filter(Boolean).map(direction).filter(Boolean);
+    if (!dirs.length) continue;
+    for (const d of dirs) { allPlatforms.push(...d.platforms.filter(inside).map((p) => [...p, ref])); delete d.platforms; }
+    out.bus.push({ ref, col: A.tags.colour?.toLowerCase() || COLOR[ref] || '#3060a0', d: dirs });
+    console.log(`  linje ${ref}: ${dirs.map((d) => `→ ${d.to} ${(d.p.length / 2) | 0} punkter, ${d.s.length} hållplatser`).join('; ')}`);
+  }
+  // Hållplatsskyltar: en per plats (plattformar inom 12 m slås ihop), med linjerna som stannar där
+  out.busStops = [];
+  for (const [x, z, ref] of allPlatforms) {
+    const hit = out.busStops.find((s) => Math.hypot(s[0] - x, s[1] - z) < 12);
+    if (hit) { if (!hit[2].includes(ref)) hit[2].push(ref); continue; }
+    // Skylten vänds mot närmaste väg
+    let best = null;
+    for (const r of out.roads) {
+      if (r.w < 5 || r.b) continue;
+      for (let i = 1; i < r.p.length; i++) {
+        const a = r.p[i - 1], b = r.p[i], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+        if (Math.abs(a[0] - x) > 200 || Math.abs(a[1] - z) > 200) continue;
+        const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+        const qx = a[0] + dx * t, qz = a[1] + dz * t, d = Math.hypot(qx - x, qz - z);
+        if (!best || d < best.d) best = { d, qx, qz };
+      }
+    }
+    const ang = best ? Math.atan2(best.qx - x, best.qz - z) : 0;
+    out.busStops.push([r1(x), r1(z), [ref], Math.round(ang * 100)]);
+  }
+  console.log(`Busslinjer ${out.bus.length}, hållplatsskyltar ${out.busStops.length}`);
+}
+
+for (const r of out.roads) delete r._id;
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });
 await writeFile(new URL('../data/umea.json', import.meta.url), JSON.stringify(out));
 console.log(`Vägar ${out.roads.length}, vatten ${out.water.length}, grönt ${out.green.length}, räls ${out.rail.length}`);

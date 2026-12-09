@@ -28,6 +28,8 @@ export class Input {
       if (!e.repeat && e.code === 'KeyV') this._queued.add('view');
       if (!e.repeat && e.code === 'KeyN') this._queued.add('next');
       if (!e.repeat && e.code === 'KeyB') this._queued.add('prev');
+      if (!e.repeat && e.code === 'KeyJ') this._queued.add('bus');
+      if (!e.repeat && e.code === 'KeyL') this._queued.add('lines');
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -86,6 +88,7 @@ export class Input {
           this._edge('reset', gp.buttons[5]?.pressed, now); // Y
           this._edge('camera', gp.buttons[4]?.pressed, now); // X
           this._edge('course', gp.buttons[3]?.pressed, now); // spak-klick
+          this._edge('bus', gp.buttons[1]?.pressed, now); // grepp: åk buss / nästa linje
         } else if (src.handedness === 'right') {
           s.pitch += expo(-y);
           s.roll += expo(x);
@@ -113,6 +116,7 @@ export class Input {
         this._edge('course', gp.buttons[2]?.pressed, now); // X/□
         this._edge('art', gp.buttons[1]?.pressed, now); // B/○: konstrundan
         this._edge('next', gp.buttons[5]?.pressed, now); // RB: nästa verk
+        this._edge('bus', gp.buttons[4]?.pressed, now); // LB: åk buss / nästa linje
         if (gp.vibrationActuator) this.haptics.push(gp.vibrationActuator);
       }
     }

@@ -150,6 +150,18 @@ Commons (de lagras inte i repot); `scripts/art-photos.mjs` hämtar uppgifterna v
 `wikimedia_commons`/`wikidata` och tar bara med fritt licensierade foton (CC/public domain).
 Hela rundan är ~15 km och tar ~40 min.
 
+## Bussarna (Ultra)
+
+Ultras stadslinjer 1, 2, 3, 5, 7, 8, 9 och 80 kommer från OSM:s busslinjer (route=bus) med hållplatserna
+i ordning. Varje linje ritas som ett färgat band på gatan; där flera linjer delar gata ligger banden
+bredvid varandra, och på avstånd breddas de så att de syns som en linjekarta från luften. Linjerna 1, 5,
+8 och 9 har sina färger från OSM, övriga färger är egna val. Vid hållplatserna står skyltar med
+linjenumren och väderskydd. Två bussar per linje kör i högerfilen, saktar in i kurvor och stannar vid
+varje hållplats; där linjen lämnar kartan vänder bussen och kör tillbaka.
+
+**J** (vänster grepp i VR, LB på handkontroll) – åk med närmaste buss på nästa linje. J eller N/B byter
+linje, musen tittar runt och styrning kliver av. **L** visar/döljer linjebanden.
+
 ## Autopilot
 
 Styr du inte på 10 sekunder tar autopiloten över och flyger en åtta på ~85 m höjd: en ögla över centrum och
@@ -225,6 +237,7 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 - `src/city.js` – mark, vägar, broar, älven, grönytor
 - `src/buildings.js` – hus, takformer, fönster-shader, kollision
 - `src/trees.js` – instansierade träd
+- `src/bus.js` – busslinjer, hållplatser, bussar och bussåkning
 - `src/props.js` – gatlyktor och bilar
 - `src/boats.js` – båtar, bryggor och Sjöbris
 - `scripts/terrain.mjs` / `src/terrain.js` – höjddata och terräng
