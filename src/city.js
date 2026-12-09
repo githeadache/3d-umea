@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildBuildings, BuildingGrid } from './buildings.js';
-import { buildTrees } from './trees.js';
+import { buildTrees, buildNearTrees } from './trees.js';
 import { buildLamps, buildCars, buildCabs, buildMills, buildPortals, buildFurniture, buildHedges } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
@@ -531,7 +531,10 @@ export async function loadCity(renderer, url, version = '') {
     }
     group.remove(m); g0.dispose(); if (g !== g0) g.dispose();
   }
+  const nearTrees = buildNearTrees(data.trees || []);
+  group.add(nearTrees.group);
   const setView = (pos, dist) => {
+    nearTrees.update(pos);
     for (const t of tiles.values()) {
       const dx = Math.max(t.x0 - pos.x, 0, pos.x - t.x0 - t.size), dz = Math.max(t.z0 - pos.z, 0, pos.z - t.z0 - t.size);
       t.group.visible = Math.hypot(dx, dz) < dist;
@@ -552,7 +555,7 @@ export async function loadCity(renderer, url, version = '') {
 
   return {
     group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setView, tiles: tiles.size, art: data.art || [],
-    stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
+    nearTrees, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
   };
 }
 

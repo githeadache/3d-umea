@@ -1,88 +1,354 @@
 import * as THREE from 'three';
 import { groundAt } from './terrain.js';
 
-// Fyra lågpolygonträd som instansieras: 0 gran/tall, 1 björk, 2 lövträd, 3 poppel.
+// Sex trädtyper: 0 gran, 1 björk, 2 lövträd (lönn/lind), 3 poppel, 4 tall, 5 litet träd (rönn/apel).
 // data.trees är en platt lista [x, z, typ, skala*100, ...].
+//
+// Två detaljnivåer. Den enkla (LO) ritas per 800 m-ruta för alla träd. Den detaljerade (HI)
+// är en gemensam uppsättning som fylls med träden inom NEAR_R meter från kameran och fylls
+// om när kameran flyttat sig en bit. LO-träden inom samma radie göms i vertexshadern, så
+// att varje träd bara ritas i en version.
+// Kronorna får mjuka "sfäriska" normaler och mörkare färg nedtill och inåt, så att de ser
+// runda och lummiga ut i stället för kantiga trots få polygoner.
 
-function paint(g, hex) {
-  const c = new THREE.Color(hex).convertSRGBToLinear();
-  g = g.toNonIndexed();
-  const a = new Float32Array(g.attributes.position.count * 3);
-  for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; }
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  g.deleteAttribute('uv');
-  return g;
+const NEAR_R = 230, REFILL = 30;
+
+// ---------- Geometrihjälp ----------
+const noise = (x, y, z) =>
+  (Math.sin(x * 1.9 + y * 0.7) * Math.cos(z * 1.6 - y * 1.1) + Math.sin(x * 3.7 - z * 2.9 + y * 2.3) * 0.5) / 1.5;
+const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+
+function finish(g, colors, keepUV = false) {
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  if (!keepUV) g.deleteAttribute('uv');
+  return g.index ? g.toNonIndexed() : g;
 }
 function merge(geos) {
   const out = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'color']) {
+  for (const name of ['position', 'normal', 'color', 'uv']) {
+    if (!geos.every((g) => g.attributes[name])) continue;
     const arrs = geos.map((g) => g.attributes[name].array);
     const merged = new Float32Array(arrs.reduce((s, a) => s + a.length, 0));
     let o = 0;
     for (const a of arrs) { merged.set(a, o); o += a.length; }
-    out.setAttribute(name, new THREE.BufferAttribute(merged, 3));
+    out.setAttribute(name, new THREE.BufferAttribute(merged, name === 'uv' ? 2 : 3));
   }
+  out.computeBoundingSphere();
   return out;
 }
-// Lite oregelbunden krona så att träden inte ser ut som klot
-function blob(r, sx, sy, sz, seed, small = false) {
-  const g = small ? new THREE.OctahedronGeometry(r, 0) : new THREE.IcosahedronGeometry(r, 0);
-  const p = g.attributes.position;
+
+// En lövklump i kronan. crown = { c: [x,y,z], y0, y1, rad, top, bot } för skuggning och normaler.
+function clump(crown, cx, cy, cz, r, sx, sy, sz, detail, seed, bump = 0.2, uvs = false) {
+  const g = new THREE.IcosahedronGeometry(1, detail);
+  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+  const col = new Float32Array(p.count * 3);
+  const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Color();
+  const [kx, ky, kz] = crown.c;
   for (let i = 0; i < p.count; i++) {
-    const k = 0.85 + (((i * 7919 + seed * 104729) % 97) / 97) * 0.3;
-    p.setXYZ(i, p.getX(i) * sx * k, p.getY(i) * sy * k, p.getZ(i) * sz * k);
+    v.set(p.getX(i), p.getY(i), p.getZ(i));
+    if (uvs) uv.setXY(i, (Math.atan2(v.z, v.x) / (Math.PI * 2) + 0.5) * Math.max(1, Math.round(r * 1.2)) + seed * 0.37, (Math.acos(THREE.MathUtils.clamp(v.y, -1, 1)) / Math.PI) * 0.55 * r * sy);
+    const d = 1 + bump * noise(v.x * 2.3 + seed, v.y * 2.3 - seed * 0.7, v.z * 2.3 + seed * 1.3);
+    const x = cx + v.x * r * sx * d, y = cy + v.y * r * sy * d, z = cz + v.z * r * sz * d;
+    p.setXYZ(i, x, y, z);
+    a.set(v.x / sx, v.y / sy, v.z / sz).normalize();
+    b.set(x - kx, (y - ky) * 0.8, z - kz).normalize();
+    a.multiplyScalar(0.55).addScaledVector(b, 0.45);
+    a.y += 0.22;
+    a.normalize();
+    n.setXYZ(i, a.x, a.y, a.z);
+    // Mörkare nedtill och inne i kronan, ljusare spetsar ut mot ljuset
+    const h = THREE.MathUtils.clamp((y - crown.y0) / (crown.y1 - crown.y0), 0, 1);
+    const out = THREE.MathUtils.clamp(Math.hypot(x - kx, z - kz) / (crown.rad || 3), 0, 1);
+    const sh = (uvs ? 0.72 : 0.55) + 0.35 * h + 0.2 * out + 0.08 * noise(x * 1.3, y * 1.3, z * 1.3);
+    c.copy(crown.bot).lerp(crown.top, h).multiplyScalar(sh);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
-  g.computeVertexNormals();
-  return g;
+  return finish(g, col, uvs);
 }
 
-function models() {
-  const conifer = merge([
-    paint(new THREE.CylinderGeometry(0.18, 0.28, 2.2, 4, 1, true).translate(0, 1.1, 0), '#4a3a2c'),
-    paint(new THREE.ConeGeometry(2.6, 6, 7, 1, true).translate(0, 4.6, 0), '#2a4a2e'),
-    paint(new THREE.ConeGeometry(1.8, 5, 6, 1, true).translate(0, 8.2, 0), '#2f5233'),
-  ]);
-  const birch = merge([
-    paint(new THREE.CylinderGeometry(0.13, 0.2, 6, 4, 1, true).translate(0, 3, 0), '#e8e6df'),
-    paint(blob(2.2, 1, 1.45, 1, 1).translate(0, 8, 0), '#7da84f'),
-    paint(blob(1.5, 1, 1.2, 1, 2, true).translate(0.7, 6.3, 0.4), '#6f9c45'),
-  ]);
-  const broad = merge([
-    paint(new THREE.CylinderGeometry(0.22, 0.32, 3.2, 4, 1, true).translate(0, 1.6, 0), '#5b4331'),
-    paint(blob(3.1, 1, 0.9, 1, 3).translate(0, 5.6, 0), '#4f7d3c'),
-    paint(blob(2.1, 1, 0.9, 1, 4, true).translate(-1.1, 4.6, 0.8), '#5a8a42'),
-  ]);
-  const poplar = merge([
-    paint(new THREE.CylinderGeometry(0.2, 0.3, 3, 4, 1, true).translate(0, 1.5, 0), '#5b4331'),
-    paint(blob(1.9, 0.9, 3.2, 0.9, 5).translate(0, 8, 0), '#55803e'),
-  ]);
-  return [conifer, birch, broad, poplar];
+// Kronklump: i den enkla modellen en slät klump, i den detaljerade en tät inre klump plus ett
+// yttre skal med genomsläppande lövtextur (alphaTest) som ger fransig kontur.
+let LEAVES = null;
+function leafy(parts, cr, x, y, z, r, sx, sy, sz, detail, seed, bump) {
+  if (!LEAVES) { parts.push(clump(cr, x, y, z, r, sx, sy, sz, 0, seed, bump * 0.5)); return; }
+  parts.push(clump(cr, x, y, z, r * 0.78, sx, sy, sz, 1, seed, bump * 0.6));
+  LEAVES.push(clump(cr, x, y, z, r * 1.08, sx, sy, sz, 1, seed + 5, bump * 0.8, true));
+}
+function leafTexture() {
+  const S = 256, cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  // Lövklasar: täta i mitten, glesnar utåt, med luckor mellan klasarna
+  const leaves = [];
+  for (let c = 0; c < 46; c++) {
+    const cx = rnd() * S, cy = rnd() * S, cr = 14 + rnd() * 16, tone = 0.75 + rnd() * 0.25;
+    for (let i = 0; i < 38; i++) {
+      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * cr;
+      leaves.push([cx + Math.cos(a) * d, cy + Math.sin(a) * d, tone * (0.7 + 0.3 * (1 - d / cr))]);
+    }
+  }
+  for (const [x, y, tn] of leaves) {
+    const l = 7 + rnd() * 6, w = l * (0.42 + rnd() * 0.2), a = rnd() * Math.PI;
+    const v = Math.round(255 * Math.min(1, tn + rnd() * 0.12));
+    g.fillStyle = `rgb(${v},${Math.min(255, v + 8)},${Math.round(v * 0.9)})`;
+    for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) {
+      g.beginPath(); g.ellipse(x + dx, y + dy, l / 2, w / 2, a, 0, Math.PI * 2); g.fill();
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
 }
 
-let _mat = null, _geos = null;
+// Stam eller gren mellan två punkter; colorAt(t, vinkel) ger färgen längs stammen
+function limb(x0, y0, z0, x1, y1, z1, r0, r1, seg, hseg, colorAt) {
+  const L = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
+  const g = new THREE.CylinderGeometry(r1, r0, L, seg, hseg, true);
+  const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const t = p.getY(i) / L + 0.5, ang = Math.atan2(p.getZ(i), p.getX(i));
+    c.copy(colorAt(t, ang));
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  const dir = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0).normalize();
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+  g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  return finish(g, col);
+}
+const solid = (hex, dark = 0.75) => { const a = C(hex), b = a.clone().multiplyScalar(dark), c = new THREE.Color(); return (t) => c.copy(b).lerp(a, t); };
+const birchBark = () => {
+  const w = C('#e9e6dc'), d = C('#2b2826'), base = C('#4a4540'), c = new THREE.Color();
+  return (t, ang) => {
+    if (t < 0.12) return c.copy(base).lerp(w, (t / 0.12) * 0.6);
+    const spot = noise(t * 31, ang * 2.1, 3.3) > 0.45;
+    return spot ? c.copy(d) : c.copy(w).multiplyScalar(0.92 + 0.08 * Math.sin(t * 40));
+  };
+};
+
+// Granvåning: kon med taggig, nedhängande kant
+function tier(y, h, r, seg, seed, top, bot, hseg = 2) {
+  const g = new THREE.ConeGeometry(r, h, seg, hseg, true);
+  g.translate(0, y + h / 2, 0);
+  const p = g.attributes.position, n = g.attributes.normal, col = new Float32Array(p.count * 3);
+  const v = new THREE.Vector3(), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), yy = p.getY(i), z = p.getZ(i);
+    const rr = Math.hypot(x, z), ang = Math.atan2(z, x);
+    if (rr > 0.01) {
+      const k = Math.round((ang / (Math.PI * 2)) * seg);
+      const jag = k % 2 ? 0.78 : 1.06 + 0.08 * noise(seed, k, 1);
+      const isBase = yy < y + 0.01;
+      x *= isBase ? jag : 0.95 + 0.1 * jag; z *= isBase ? jag : 0.95 + 0.1 * jag;
+      if (isBase) yy -= 0.35 * h * (k % 2 ? 0.4 : 1);
+    }
+    p.setXYZ(i, x, yy, z);
+    v.set(x, 0, z).normalize().multiplyScalar(0.75);
+    v.y = 0.65;
+    v.normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+    const t = THREE.MathUtils.clamp((yy - y + 0.35 * h) / (h * 1.35), 0, 1);
+    c.copy(bot).lerp(top, t).multiplyScalar(0.55 + 0.5 * t);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  return finish(g, col);
+}
+
+// ---------- Modeller ----------
+function crownOf(c, y0, y1, rad, top, bot) { return { c, y0, y1, rad, top: C(top), bot: C(bot) }; }
+
+function spruce(hi) {
+  const parts = [limb(0, 0, 0, 0, 3, 0, 0.3, 0.2, hi ? 6 : 4, 1, solid('#66503c'))];
+  const top = C('#3c6640'), bot = C('#1d3622');
+  const N = hi ? 6 : 3;
+  for (let i = 0; i < N; i++) {
+    const t = i / N, y = 1.6 + t * 10.5, r = 3.1 * (1 - t * 0.82), h = (12.5 / N) * 1.55;
+    parts.push(tier(y, h, r, hi ? 10 : 6, i * 3.1, top, bot, hi ? 2 : 1));
+  }
+  return merge(parts);
+}
+function pine(hi) {
+  const bark = (t) => C('#7a4a2c').lerp(C('#b0663a'), t);
+  const parts = [limb(0, 0, 0, 0.3, 11.5, 0.1, 0.32, 0.16, hi ? 6 : 4, hi ? 3 : 1, bark)];
+  const cr = crownOf([0.2, 11.3, 0], 9.6, 13, 3.4, '#4e6e3a', '#22381f');
+  const cl = hi
+    ? [[0.2, 11.6, 0, 2.2], [-1.8, 10.9, 0.8, 1.6], [1.9, 10.6, -0.9, 1.5], [0.6, 12.6, 1.4, 1.4], [-0.6, 10.4, -1.7, 1.3]]
+    : [[0, 11.2, 0.2, 3.0]];
+  if (hi) for (const [x, y, z] of cl.slice(1)) parts.push(limb(0.2, y - 1.2, 0, x * 0.8, y - 0.3, z * 0.8, 0.09, 0.05, 4, 1, bark));
+  cl.forEach(([x, y, z, r], i) => leafy(parts, cr, x, y, z, r, 1, 0.55, 1, hi ? 1 : 0, i * 2.7, 0.25));
+  return merge(parts);
+}
+function birch(hi) {
+  const bark = birchBark();
+  const parts = [limb(0, 0, 0, 0.15, 9, 0, 0.21, 0.07, hi ? 7 : 4, hi ? 8 : 1, bark)];
+  const cr = crownOf([0, 8.2, 0], 4.2, 12.2, 2.6, '#9cc45f', '#3f6a2a');
+  const cl = hi
+    ? [[0, 9.8, 0, 1.9, 1.35], [-1.2, 7.8, 0.5, 1.6, 1.25], [1.1, 7.4, -0.6, 1.5, 1.3], [0.4, 6.2, 1.1, 1.3, 1.2], [-0.5, 6.0, -1.0, 1.2, 1.2], [0.3, 11.2, 0.2, 1.1, 1.2]]
+    : [[0, 9.2, 0, 2.1, 1.5], [0.4, 6.6, 0.3, 1.8, 1.3]];
+  if (hi) for (const [x, y, z] of cl.slice(1, 5)) parts.push(limb(0.05, y - 1.5, 0, x * 0.85, y + 0.2, z * 0.85, 0.07, 0.035, 4, 1, () => C('#cfcac0')));
+  cl.forEach(([x, y, z, r, sy], i) => leafy(parts, cr, x, y, z, r, 1, sy, 1, hi ? 1 : 0, i * 1.9 + 4, 0.22));
+  return merge(parts);
+}
+function broad(hi) {
+  const bark = solid('#7a604a', 0.75);
+  const parts = [limb(0, 0, 0, 0, 3.6, 0, 0.36, 0.26, hi ? 7 : 4, 1, bark)];
+  const cr = crownOf([0, 6.2, 0], 3.2, 9.4, 3.6, '#6f9e47', '#2c4d22');
+  const cl = hi
+    ? [[0, 7.4, 0, 2.5], [-2.0, 6.0, 0.9, 2.0], [1.9, 5.8, -1.0, 2.0], [0.6, 5.4, 2.0, 1.8], [-0.9, 5.2, -1.9, 1.8], [0.4, 8.4, -0.6, 1.6]]
+    : [[0, 6.8, 0, 3.0], [-0.9, 5.4, 0.6, 2.3]];
+  if (hi) for (const [x, y, z] of cl.slice(1, 5)) parts.push(limb(0, 3.2, 0, x * 0.75, y - 0.2, z * 0.75, 0.16, 0.07, 5, 1, bark));
+  cl.forEach(([x, y, z, r], i) => leafy(parts, cr, x, y, z, r, 1, 0.82, 1, hi ? 1 : 0, i * 3.3 + 9, 0.2));
+  return merge(parts);
+}
+function poplar(hi) {
+  const parts = [limb(0, 0, 0, 0, 4, 0, 0.32, 0.22, hi ? 6 : 4, 1, solid('#7a6e60'))];
+  const cr = crownOf([0, 9, 0], 2.8, 15.5, 2.1, '#6c9a48', '#2f5126');
+  const cl = hi
+    ? [[0, 6.0, 0, 1.9, 1.7], [0.3, 9.4, 0.2, 1.8, 1.8], [-0.2, 12.6, -0.1, 1.4, 1.8], [0.6, 7.6, -0.7, 1.3, 1.6]]
+    : [[0, 7.2, 0, 2.0, 2.3], [0.1, 11.6, 0, 1.5, 2.2]];
+  cl.forEach(([x, y, z, r, sy], i) => leafy(parts, cr, x, y, z, r, 1, sy, 1, hi ? 1 : 0, i * 2.1 + 15, 0.18));
+  return merge(parts);
+}
+function small(hi) {
+  const bark = solid('#76634f', 0.75);
+  const parts = [limb(0, 0, 0, 0.2, 2.2, 0, 0.17, 0.11, hi ? 6 : 4, 1, bark)];
+  const cr = crownOf([0.1, 3.6, 0], 1.7, 5.6, 2.2, '#8bb453', '#3d6328');
+  const cl = hi
+    ? [[0.1, 4.0, 0, 1.5], [-1.0, 3.3, 0.5, 1.2], [1.0, 3.2, -0.4, 1.2], [0.2, 3.0, 1.1, 1.1]]
+    : [[0.1, 3.7, 0, 1.9]];
+  if (hi) for (const [x, y, z] of cl.slice(1)) parts.push(limb(0.15, 2.0, 0, x * 0.8, y, z * 0.8, 0.07, 0.04, 4, 1, bark));
+  cl.forEach(([x, y, z, r], i) => leafy(parts, cr, x, y, z, r, 1, 0.8, 1, hi ? 1 : 0, i * 2.9 + 21, 0.22));
+  return merge(parts);
+}
+const BUILDERS = [spruce, birch, broad, poplar, pine, small];
+const NT = BUILDERS.length;
+
+// ---------- Material ----------
+const nearU = { value: new THREE.Vector4(0, -1e6, 0, NEAR_R) };
+let _lo = null, _hi = null, _leaf = null, _geoLo = null, _geoHi = null, _geoLeaf = null;
+function materials() {
+  if (_lo) return;
+  _hi = new THREE.MeshLambertMaterial({ vertexColors: true });
+  _leaf = new THREE.MeshLambertMaterial({ vertexColors: true, map: leafTexture(), alphaTest: 0.45, side: THREE.DoubleSide });
+  _lo = new THREE.MeshLambertMaterial({ vertexColors: true });
+  _lo.onBeforeCompile = (sh) => {
+    sh.uniforms.uNear = nearU;
+    sh.vertexShader = 'uniform vec4 uNear;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n' +
+      '  vec3 treeO = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n' +
+      '  if (distance(treeO, uNear.xyz) < uNear.w) transformed = vec3(0.0);\n');
+  };
+  _lo.customProgramCacheKey = () => 'treeLo';
+  _geoLo = BUILDERS.map((f) => f(false));
+  _geoHi = []; _geoLeaf = [];
+  for (const f of BUILDERS) {
+    LEAVES = [];
+    _geoHi.push(f(true));
+    _geoLeaf.push(LEAVES.length ? merge(LEAVES) : null);
+    LEAVES = null;
+  }
+}
+
+// Gemensam placering så att LO och HI hamnar exakt lika
+const _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+const footY = (x, z) => Math.max(0, groundAt(x, z)) - 0.15;
+function place(x, z, t, k, m, col, y = footY(x, z)) {
+  const r = ((x * 73856093) ^ (z * 19349663)) >>> 0;
+  const rnd = (r % 1000) / 1000;
+  _q.setFromAxisAngle(_up, rnd * Math.PI * 2);
+  m.compose(_p.set(x, y, z), _q, _s.set(k, k * (0.88 + rnd * 0.25), k));
+  // Nyansvariation; en del björkar och lövträd lite gulare
+  const v = 0.86 + (((r >> 10) % 100) / 100) * 0.28;
+  const yellow = (t === 1 || t === 2) && ((r >> 17) % 100) > 82;
+  col.setRGB(v * (yellow ? 1.06 : 1), v, v * (yellow ? 0.78 : 1));
+}
+
 export function buildTrees(flat) {
+  materials();
   const n = flat.length / 4;
-  const counts = [0, 0, 0, 0];
+  const counts = new Array(NT).fill(0);
   for (let i = 0; i < n; i++) counts[flat[i * 4 + 2]]++;
-  const mat = (_mat ||= new THREE.MeshLambertMaterial({ vertexColors: true }));
-  const geos = (_geos ||= models());
-  const meshes = geos.map((g, t) => (counts[t] ? new THREE.InstancedMesh(g, mat, counts[t]) : null));
-  const used = [0, 0, 0, 0];
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const col = new THREE.Color();
+  const meshes = _geoLo.map((g, t) => (counts[t] ? new THREE.InstancedMesh(g, _lo, counts[t]) : null));
+  const used = new Array(NT).fill(0);
+  const m = new THREE.Matrix4(), col = new THREE.Color();
   for (let i = 0; i < n; i++) {
-    const x = flat[i * 4], z = flat[i * 4 + 1], t = flat[i * 4 + 2], k = flat[i * 4 + 3] / 100;
-    const r = ((x * 73856093) ^ (z * 19349663)) >>> 0;
-    const rnd = (r % 1000) / 1000;
-    q.setFromAxisAngle(up, rnd * Math.PI * 2);
-    m.compose(p.set(x, Math.max(0, groundAt(x, z)), z), q, s.set(k, k * (0.9 + rnd * 0.25), k));
-    const mesh = meshes[t];
-    mesh.setMatrixAt(used[t], m);
-    // Nyansvariation, björkar ibland gulare
-    const v = 0.85 + ((r >> 10) % 100) / 100 * 0.3;
-    col.setRGB(v, v * (t === 1 && rnd > 0.8 ? 0.97 : 1), v * (t === 1 && rnd > 0.8 ? 0.8 : 1));
-    mesh.setColorAt(used[t], col);
+    const t = flat[i * 4 + 2];
+    place(flat[i * 4], flat[i * 4 + 1], t, flat[i * 4 + 3] / 100, m, col);
+    meshes[t].setMatrixAt(used[t], m);
+    meshes[t].setColorAt(used[t], col);
     used[t]++;
   }
-  return { meshes: meshes.filter(Boolean), count: n, tris: geos.reduce((s, g, t) => s + (g.attributes.position.count / 3) * counts[t], 0) };
+  for (const me of meshes) if (me) me.computeBoundingSphere();
+  return { meshes: meshes.filter(Boolean), count: n, tris: _geoLo.reduce((s, g, t) => s + (g.attributes.position.count / 3) * counts[t], 0) };
+}
+
+// Detaljerade träd nära kameran. update(pos) anropas varje bildruta men fyller bara om
+// när kameran flyttat sig mer än REFILL meter.
+export function buildNearTrees(flat) {
+  materials();
+  const CELL = 50, grid = new Map();
+  for (let i = 0; i < flat.length; i += 4) {
+    const k = Math.floor(flat[i] / CELL) + ',' + Math.floor(flat[i + 1] / CELL);
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(i);
+  }
+  const gy = new Float32Array(flat.length / 4);
+  for (let i = 0; i < flat.length; i += 4) gy[i / 4] = footY(flat[i], flat[i + 1]);
+  const cap = new Array(NT).fill(0), meshes = [], leaves = [];
+  const group = new THREE.Group();
+  const make = (geo, mat, c) => {
+    const me = new THREE.InstancedMesh(geo, mat, c);
+    me.frustumCulled = false; me.count = 0;
+    me.setColorAt(0, new THREE.Color(1, 1, 1));
+    group.add(me);
+    return me;
+  };
+  const alloc = (t, c) => {
+    for (const arr of [meshes, leaves]) if (arr[t]) { group.remove(arr[t]); arr[t].dispose(); }
+    cap[t] = c;
+    meshes[t] = make(_geoHi[t], _hi, c);
+    leaves[t] = _geoLeaf[t] ? make(_geoLeaf[t], _leaf, c) : null;
+  };
+  for (let t = 0; t < NT; t++) alloc(t, 256);
+  const last = new THREE.Vector3(1e9, 0, 0), m = new THREE.Matrix4(), col = new THREE.Color();
+  const lists = Array.from({ length: NT }, () => []);
+  let shown = 0;
+  function update(pos) {
+    if (last.distanceTo(pos) < REFILL) return;
+    last.copy(pos);
+    nearU.value.set(pos.x, pos.y, pos.z, NEAR_R);
+    for (const l of lists) l.length = 0;
+    // Lite mindre radie än i shadern, så att avrundning aldrig gör att ett träd saknas helt
+    const R2 = (NEAR_R + 0.5) ** 2;
+    const c0x = Math.floor((pos.x - NEAR_R) / CELL), c1x = Math.floor((pos.x + NEAR_R) / CELL);
+    const c0z = Math.floor((pos.z - NEAR_R) / CELL), c1z = Math.floor((pos.z + NEAR_R) / CELL);
+    for (let cx = c0x; cx <= c1x; cx++) for (let cz = c0z; cz <= c1z; cz++) {
+      for (const i of grid.get(cx + ',' + cz) || []) {
+        const dx = flat[i] - pos.x, dy = gy[i / 4] - pos.y, dz = flat[i + 1] - pos.z;
+        if (dx * dx + dy * dy + dz * dz < R2) lists[flat[i + 2]].push(i);
+      }
+    }
+    shown = 0;
+    for (let t = 0; t < NT; t++) {
+      const l = lists[t];
+      if (l.length > cap[t]) alloc(t, Math.ceil(l.length * 1.5));
+      const ms = [meshes[t], leaves[t]].filter(Boolean);
+      for (let j = 0; j < l.length; j++) {
+        const i = l[j];
+        place(flat[i], flat[i + 1], t, flat[i + 3] / 100, m, col, gy[i / 4]);
+        for (const me of ms) { me.setMatrixAt(j, m); me.setColorAt(j, col); }
+      }
+      for (const me of ms) {
+        me.count = l.length;
+        me.instanceMatrix.needsUpdate = true;
+        if (me.instanceColor) me.instanceColor.needsUpdate = true;
+      }
+      shown += l.length;
+    }
+  }
+  const tris = () => lists.reduce((s, l, t) => s + l.length * ((_geoHi[t].attributes.position.count + (_geoLeaf[t]?.attributes.position.count || 0)) / 3), 0);
+  return { group, update, get shown() { return shown; }, get tris() { return tris(); } };
 }

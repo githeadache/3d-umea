@@ -372,7 +372,7 @@ const roadWidth = {
 };
 
 const out = { origin: ORIGIN, bounds: LIM, buildings: [], roads: [], water: [], green: [], rail: [], trees: [], paved: [], lamps: [], cars: [], boats: [], piers: [] };
-const outlines = [], parts = [], treeNodes = [], treeRows = [], parks = [], noTree = [];
+const outlines = [], parts = [], treeNodes = [], treeRows = [], parks = [], noTree = [], avenues = [];
 
 for (const el of data.elements) {
   const t = el.tags || {};
@@ -388,6 +388,7 @@ for (const el of data.elements) {
     // mynningarna läggs ut efteråt. Passager genom hus (building_passage) ritas som vanligt.
     if (t.tunnel && t.tunnel !== 'building_passage' && t.tunnel !== 'no') { (out._tunnels ||= []).push({ p: el.geometry.map(proj), w: Math.max(3, w) }); continue; }
     out.roads.push({ p: el.geometry.map(proj), w, k: t.highway, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined });
+    if (/esplanad|allé/i.test(t.name || '') && t.bridge !== 'yes') avenues.push({ p: el.geometry.map(proj), w, name: t.name });
   } else if (t.railway === 'rail' && el.geometry) {
     out.rail.push({ p: el.geometry.map(proj), b: t.bridge === 'yes' ? 1 : undefined });
   } else if (t.place === 'square' || t.amenity === 'parking') {
@@ -540,7 +541,7 @@ if (missing.length) console.log('  ej hittade:', missing.join(', '));
 }
 
 // ---------- Träd ----------
-// Typ: 0 gran/tall, 1 björk, 2 lövträd, 3 poppel
+// Typ: 0 gran, 1 björk, 2 lövträd (lönn/lind), 3 poppel, 4 tall, 5 litet träd (rönn/apel/körsbär)
 const occupied = new Map(); // rutnät för avståndskontroll
 const okey = (x, z) => `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
 function near(x, z, d) {
@@ -586,14 +587,19 @@ function blocked(x, z) {
 
 // 1. Karterade enskilda träd
 for (const n of treeNodes) {
-  const t = n.tags, g = (t.genus || t.species || '').toLowerCase();
+  const t = n.tags, g = (t.genus || t.species || t.taxon || '').toLowerCase();
   let type = 2;
   if (/betula/.test(g)) type = 1;
   else if (/populus/.test(g)) type = 3;
-  else if (/picea|pinus|abies|juniperus|larix/.test(g) || t.leaf_type === 'needleleaved') type = 0;
+  else if (/pinus/.test(g)) type = 4;
+  else if (/sorbus|malus|prunus|crataegus|syringa/.test(g)) type = 5;
+  else if (/picea|abies|juniperus|larix|thuja/.test(g)) type = 0;
+  else if (t.leaf_type === 'needleleaved') type = hash(n.id) < 0.5 ? 0 : 4;
   else if (!g && t.leaf_type !== 'broadleaved') type = hash(n.id) < 0.55 ? 1 : 2;
+  else if (!g) type = hash(n.id) < 0.5 ? 1 : hash(n.id + 7) < 0.7 ? 2 : 5;
+  const h = parseFloat(t.height || t.est_height);
   const [x, z] = proj(n);
-  addTree(x, z, type, 0.8 + hash(n.id + 1) * 0.5);
+  addTree(x, z, type, h > 2 && h < 40 ? Math.min(1.6, Math.max(0.5, h / (type === 5 ? 6 : type === 1 ? 11 : 10))) : 0.8 + hash(n.id + 1) * 0.5);
 }
 const mapped = out.trees.length / 4;
 // 2. Trädrader (alléer) – björk var 8:e meter
@@ -604,21 +610,94 @@ for (const row of treeRows) for (let i = 1; i < row.length; i++) {
     if (!near(x, z, 4)) addTree(x, z, 1, 0.85 + hash(Math.round(x * 7 + z)) * 0.3);
   }
 }
+// 2b. Esplanaderna (Umeås björkplanterade brandgator efter branden 1888) och andra alléer.
+// Har gatan två körbanor med samma namn planteras mittremsan, annars båda trottoarkanterna.
+function nearestOn(p, x, z) {
+  let best = null;
+  for (let i = 1; i < p.length; i++) {
+    const a = p[i - 1], b = p[i], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+    const qx = a[0] + dx * t, qz = a[1] + dz * t, d = Math.hypot(qx - x, qz - z);
+    if (!best || d < best.d) best = { x: qx, z: qz, d };
+  }
+  return best;
+}
+const avStart = out.trees.length / 4;
+let medians = 0;
+avenues.forEach((av, ai) => {
+  const mates = avenues.map((o, oi) => [o, oi]).filter(([o, oi]) => oi !== ai && o.name === av.name);
+  for (let i = 1; i < av.p.length; i++) {
+    const a = av.p[i - 1], b = av.p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1) continue;
+    const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+    for (let s = 4; s < L; s += 9) {
+      const x = a[0] + ux * s, z = a[1] + uz * s;
+      let q = null;
+      for (const [o, oi] of mates) { const c = nearestOn(o.p, x, z); if (c && (!q || c.d < q.d)) q = { ...c, w: o.w, oi }; }
+      const spots = [];
+      if (q && q.d > 9 && q.d < 55 && Math.abs((-(q.x - x) * uz + (q.z - z) * ux) / q.d) > 0.85) {
+        if (q.oi < ai) continue; // mittremsan planteras en gång
+        const m0 = av.w / 2 + 2, m1 = q.d - q.w / 2 - 2;
+        if (m1 < m0) continue;
+        const rowsF = m1 - m0 > 10 ? [m0 + 1.5, m1 - 1.5] : [(m0 + m1) / 2];
+        for (const f of rowsF) spots.push([x + ((q.x - x) * f) / q.d, z + ((q.z - z) * f) / q.d]);
+        medians++;
+      } else {
+        const off = av.w / 2 + 3;
+        spots.push([x - uz * off, z + ux * off], [x + uz * off, z - ux * off]);
+      }
+      for (const [tx, tz] of spots)
+        if (!near(tx, tz, 5) && !blocked(tx, tz)) addTree(tx, tz, 1, 0.95 + hash(Math.round(tx * 13 + tz * 7)) * 0.3);
+    }
+  }
+});
 const rows = out.trees.length / 4 - mapped;
-// 3. Parker, trädgårdar och kyrkogårdar
+console.log(`Esplanader/alléer: ${avenues.length} vägstycken, ${out.trees.length / 4 - avStart} träd (${medians} punkter med mittremsa)`);
+// 3. Parker, trädgårdar och kyrkogårdar: rader längs gångvägarna (i ~60 m långa sträckor,
+// inte överallt) och grupper av träd i övrigt, så att öppna gräsmattor blir kvar.
 let seedN = 1;
+const parkPaths = out.roads.filter((r) => ['footway', 'path', 'cycleway', 'pedestrian'].includes(r.k));
+let pathTrees = 0;
 for (const p of parks) {
   const r = p.r, bx = bboxOf(r), A = Math.abs(area(r));
-  const n = Math.min(1500, Math.floor(A / (p.cem ? 120 : 150)));
-  for (let i = 0, tries = 0; i < n && tries < n * 6; tries++) {
-    const x = bx.x0 + hash(seedN++) * (bx.x1 - bx.x0), z = bx.z0 + hash(seedN++) * (bx.z1 - bx.z0);
-    if (!pip(x, z, r) || near(x, z, 5.5) || blocked(x, z)) continue;
-    const q = hash(seedN++);
-    addTree(x, z, q < 0.55 ? 1 : q < 0.9 ? 2 : q < 0.95 ? 3 : 0, 0.8 + hash(seedN++) * 0.6);
-    i++;
+  if (A < 600) continue;
+  for (const rd of parkPaths) {
+    if (!rd.p.some(([x, z]) => x > bx.x0 - 20 && x < bx.x1 + 20 && z > bx.z0 - 20 && z < bx.z1 + 20)) continue;
+    let run = 0;
+    for (let i = 1; i < rd.p.length; i++) {
+      const a = rd.p[i - 1], b = rd.p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 0.5) continue;
+      const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L, off = rd.w / 2 + 3.2;
+      for (let s = 3; s < L; s += 10, run += 10) {
+        const seg = Math.floor(run / 60), key = Math.round(rd.p[0][0] * 3 + rd.p[0][1] * 5) + seg * 977;
+        if (hash(key) > (p.cem ? 0.75 : 0.55)) continue;
+        const x = a[0] + ux * s, z = a[1] + uz * s;
+        const sp = hash(key + 1) < 0.55 ? 1 : 2; // björk- eller lönnallé
+        for (const sg of [-1, 1]) {
+          const tx = x - uz * off * sg, tz = z + ux * off * sg;
+          if (!pip(tx, tz, r) || near(tx, tz, 5) || blocked(tx, tz)) continue;
+          addTree(tx, tz, sp, 0.9 + hash(seedN++) * 0.3); pathTrees++;
+        }
+      }
+    }
+  }
+  // Trädgrupper
+  const groups = Math.min(400, Math.floor(A / (p.cem ? 900 : 1400)));
+  for (let gI = 0, tries = 0; gI < groups && tries < groups * 8; tries++) {
+    const cx = bx.x0 + hash(seedN++) * (bx.x1 - bx.x0), cz = bx.z0 + hash(seedN++) * (bx.z1 - bx.z0);
+    if (!pip(cx, cz, r) || blocked(cx, cz)) continue;
+    gI++;
+    const q = hash(seedN++), type = q < 0.45 ? 1 : q < 0.75 ? 2 : q < 0.85 ? 5 : q < 0.93 ? 0 : 3;
+    const k = 2 + Math.floor(hash(seedN++) * 5);
+    for (let j = 0, placed = 0; placed < k && j < k * 3; j++) {
+      const an = hash(seedN++) * 6.283, d = j ? 4 + hash(seedN++) * 11 : 0, x = cx + Math.cos(an) * d, z = cz + Math.sin(an) * d;
+      if (!pip(x, z, r) || near(x, z, 5) || blocked(x, z)) continue;
+      addTree(x, z, hash(seedN++) < 0.8 ? type : 2, 0.8 + hash(seedN++) * 0.55); placed++;
+    }
   }
 }
 const parkTrees = out.trees.length / 4 - mapped - rows;
+console.log(`Parkträd ${parkTrees}, varav längs gångvägar ${pathTrees}`);
 // 4. Skog
 for (const g of out.green) {
   if (g.k !== 'wood') continue;
@@ -628,7 +707,7 @@ for (const g of out.green) {
     const x = bx.x0 + hash(seedN++) * (bx.x1 - bx.x0), z = bx.z0 + hash(seedN++) * (bx.z1 - bx.z0);
     if (!pip(x, z, r) || near(x, z, 4.5) || blocked(x, z)) continue;
     const q = hash(seedN++);
-    addTree(x, z, q < 0.6 ? 0 : q < 0.9 ? 1 : 2, 0.75 + hash(seedN++) * 0.6);
+    addTree(x, z, q < 0.32 ? 0 : q < 0.6 ? 4 : q < 0.9 ? 1 : 2, 0.75 + hash(seedN++) * 0.6);
     i++;
   }
 }
