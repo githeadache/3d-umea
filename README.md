@@ -62,6 +62,20 @@ med snurrande vingar.
 
 Marken är en satellitbild: Sentinel-2 cloudless 2016 av EOX (s2maps.eu), CC BY 4.0, *Contains modified Copernicus
 Sentinel data 2016*. Upplösningen är ~10 m, så vägar, vatten, torg och idrottsplaner ritas skarpt ovanpå.
+Parker har bänkar, papperskorgar, picknickbord, fontäner, dricksfontäner och lekredskap (gungor,
+rutschkanor, lekstugor, sandlådor, gungdjur) från OSM, plus häckar och rabatter. Där OSM saknar bänkar
+läggs en bänk ungefär var 45:e meter längs parkens gångvägar, vänd mot vägen.
+
+Officiella och historiska hus (`orn: 1` i `scripts/landmarks.mjs`, t.ex. Rådhuset, stadshuset,
+Hovrätten, Tullkammaren, Smörasken) får höga spröjsade fönster med stenomfattning, fönsterbänk och
+överstycke, våningsband, hörnkedjor och en entréportal (trappa, pardörr, pilastrar, fronton och lyktor)
+mot närmaste gata.
+
+Konstverk utan egen modell får en stiliserad form efter typ och material: figurer på profilerad sockel,
+byster, minnesstenar med plakett, väggverk med procedurell mosaik/målning/relief och abstrakta former
+(brons och sten mjuka, metall geometrisk, glas i skivor). Ett tiotal verk har egna former efter motivet
+(t.ex. Tellus, Man- häst- vagn, Jägmästaren). Alla fristående verk har en namnplakett.
+
 Satellitbilden färgkorrigeras i shadern (den beige stadstonen dras mot grått, allt lite mattare) och
 används mest på avstånd. Nära ritas marken med egna texturer efter OSM:s marktäcke (`src/ground.js`):
 skogsbotten, åker med fåror, villaområden med gräsmattor, grus i industriområden och myr. Klasserna

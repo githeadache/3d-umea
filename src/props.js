@@ -136,3 +136,67 @@ export function buildPortals(flat = []) {
   const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
   return { meshes: [mesh], count: flat.length, tris: triCount(geo) };
 }
+
+// Parkmöbler [typ, x, z, vinkel*100] – en sammanslagen mesh per ruta.
+// Lokalt: framsidan (sitt-/ansiktsriktning) är +z.
+let _furnGeo = null;
+function furnGeos() {
+  if (_furnGeo) return _furnGeo;
+  const B = (w, h, d, x, y, z, hex, rx = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); return paint(g.translate(x, y, z), hex); };
+  const C = (rt, rb, h, x, y, z, hex, seg = 8) => paint(new THREE.CylinderGeometry(rt, rb, h, seg).translate(x, y, z), hex);
+  const WOOD = '#7a5638', IRON = '#2c3033', RED = '#b8352b', BLUE = '#2f6fb0', YEL = '#e2b52a', GRN = '#3f7d3a';
+  const bench = [];
+  for (let k = 0; k < 3; k++) bench.push(B(1.8, 0.05, 0.12, 0, 0.45, -0.17 + k * 0.15, WOOD));
+  for (let k = 0; k < 2; k++) bench.push(B(1.8, 0.11, 0.04, 0, 0.62 + k * 0.16, -0.27, WOOD, 0.15));
+  for (const x of [-0.75, 0.75]) { bench.push(B(0.06, 0.45, 0.06, x, 0.22, 0.12, IRON), B(0.06, 0.8, 0.06, x, 0.4, -0.25, IRON), B(0.06, 0.04, 0.42, x, 0.42, -0.05, IRON)); }
+  const bin = [C(0.24, 0.22, 0.75, 0, 0.62, 0, '#2f4a3a'), C(0.05, 0.05, 0.3, 0, 0.12, 0, IRON, 5), C(0.26, 0.26, 0.04, 0, 1.0, 0, '#26302a')];
+  const picnic = [B(1.8, 0.05, 0.8, 0, 0.75, 0, WOOD), B(1.8, 0.05, 0.28, 0, 0.45, 0.62, WOOD), B(1.8, 0.05, 0.28, 0, 0.45, -0.62, WOOD)];
+  for (const x of [-0.7, 0.7]) picnic.push(B(0.08, 0.05, 1.5, x, 0.42, 0, WOOD), B(0.08, 0.75, 0.08, x, 0.37, 0.3, WOOD), B(0.08, 0.75, 0.08, x, 0.37, -0.3, WOOD));
+  const fountain = [C(1.7, 1.8, 0.5, 0, 0.25, 0, '#a9a49a', 20), C(1.5, 1.5, 0.05, 0, 0.47, 0, '#4f88a8', 20), C(0.25, 0.35, 1.2, 0, 0.9, 0, '#a9a49a', 10),
+    C(0.7, 0.4, 0.15, 0, 1.5, 0, '#a9a49a', 14), C(0.03, 0.25, 1.2, 0, 2.1, 0, '#d8eef7', 8)];
+  const drink = [C(0.12, 0.14, 1.0, 0, 0.5, 0, '#5b6268', 8), C(0.18, 0.18, 0.08, 0, 1.02, 0, '#5b6268', 8)];
+  const swing = [];
+  for (const x of [-1.6, 1.6]) for (const z of [-0.7, 0.7]) swing.push(B(0.08, 2.5, 0.08, x, 1.2, z * 0.5, IRON, z > 0 ? -0.28 : 0.28));
+  swing.push(paint(new THREE.CylinderGeometry(0.05, 0.05, 3.3, 6).rotateZ(Math.PI / 2).translate(0, 2.35, 0), IRON));
+  for (const x of [-0.6, 0.6]) { swing.push(B(0.45, 0.05, 0.2, x, 0.5, 0, x < 0 ? RED : BLUE)); for (const dx of [-0.2, 0.2]) swing.push(B(0.02, 1.85, 0.02, x + dx, 1.43, 0, '#777')); }
+  const slide = [B(1.2, 0.08, 1.2, 0, 1.5, 0, WOOD), B(1.2, 0.5, 0.06, 0, 1.8, -0.6, YEL), B(0.06, 0.5, 1.2, -0.6, 1.8, 0, YEL), B(0.06, 0.5, 1.2, 0.6, 1.8, 0, YEL)];
+  for (const x of [-0.55, 0.55]) for (const z of [-0.55, 0.55]) slide.push(B(0.1, 1.5, 0.1, x, 0.75, z, WOOD));
+  slide.push(B(0.6, 0.05, 2.6, 0, 0.82, 1.65, RED, 0.62), B(0.05, 0.15, 2.6, -0.3, 0.9, 1.65, RED, 0.62), B(0.05, 0.15, 2.6, 0.3, 0.9, 1.65, RED, 0.62));
+  for (let k = 0; k < 5; k++) slide.push(B(0.6, 0.04, 0.06, 0, 0.25 + k * 0.3, -0.75 - k * 0.06, IRON));
+  const climb = [B(1.6, 1.4, 1.6, 0, 1.4, 0, BLUE), paint(new THREE.ConeGeometry(1.3, 0.9, 4).rotateY(Math.PI / 4).translate(0, 2.55, 0), RED), B(0.6, 0.9, 0.05, 0, 1.2, 0.81, '#20303a')];
+  for (const x of [-0.7, 0.7]) for (const z of [-0.7, 0.7]) climb.push(B(0.12, 0.7, 0.12, x, 0.35, z, WOOD));
+  for (let k = 0; k < 4; k++) climb.push(B(0.05, 0.05, 1.4, 1.2, 0.2 + k * 0.32, 0, GRN), B(0.05, 1.4, 0.05, 1.2, 0.7, -0.7 + k * 0.46, GRN));
+  const sand = [B(3, 0.25, 0.2, 0, 0.12, 1.4, WOOD), B(3, 0.25, 0.2, 0, 0.12, -1.4, WOOD), B(0.2, 0.25, 3, 1.4, 0.12, 0, WOOD), B(0.2, 0.25, 3, -1.4, 0.12, 0, WOOD), B(2.6, 0.1, 2.6, 0, 0.08, 0, '#d9c38f')];
+  const springy = [C(0.12, 0.12, 0.5, 0, 0.25, 0, IRON, 6), B(0.3, 0.35, 0.8, 0, 0.65, 0, YEL), B(0.25, 0.3, 0.25, 0, 0.95, 0.35, YEL), B(0.4, 0.04, 0.06, 0, 0.95, 0.15, RED)];
+  return (_furnGeo = { 1: bench, 2: bin, 3: picnic, 4: fountain, 5: drink, 6: swing, 7: slide, 8: climb, 9: sand, 10: springy });
+}
+export function buildFurniture(flat = []) {
+  const n = flat.length / 4;
+  if (!n) return { meshes: [], count: 0, tris: 0 };
+  const G = furnGeos(), geos = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
+  for (let i = 0; i < flat.length; i += 4) {
+    const parts = G[flat[i]]; if (!parts) continue;
+    const x = flat[i + 1], z = flat[i + 2];
+    m.compose(p.set(x, gy(x, z), z), q.setFromAxisAngle(up, flat[i + 3] / 100), one);
+    for (const g of parts) geos.push(g.clone().applyMatrix4(m));
+  }
+  const geo = merge(geos);
+  return { meshes: [new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }))], count: n, tris: triCount(geo) };
+}
+
+// Häckar: klippta, avrundade lådor längs linjen
+export function buildHedges(lines = []) {
+  const geos = [], c1 = '#2f5a2a', c2 = '#3a6a32';
+  for (const L of lines) for (let i = 2; i < L.length; i += 2) {
+    const ax = L[i - 2], az = L[i - 1], bx = L[i], bz = L[i + 1], len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.3) continue;
+    const x = (ax + bx) / 2, z = (az + bz) / 2, y = Math.min(gy(ax, az), gy(bx, bz));
+    const g = paint(new THREE.BoxGeometry(0.8, 1.3, len + 0.4).translate(0, 0.65, 0), i % 4 ? c1 : c2);
+    const t = paint(new THREE.BoxGeometry(0.6, 0.15, len + 0.3).translate(0, 1.36, 0), c2);
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(bx - ax, bz - az)), new THREE.Vector3(1, 1, 1));
+    geos.push(g.applyMatrix4(m), t.applyMatrix4(m));
+  }
+  if (!geos.length) return { meshes: [], tris: 0 };
+  const geo = merge(geos);
+  return { meshes: [new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }))], tris: triCount(geo) };
+}

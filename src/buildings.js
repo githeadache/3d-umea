@@ -177,6 +177,23 @@ function wallMaterial() {
             vec3 shop = vec3(0.16, 0.15, 0.13) + vec3(0.12, 0.1, 0.06) * (1.0 - c.y);
             col = mix(mix(base * 0.85, vec3(0.08, 0.09, 0.1), sign), shop, w);
             avg = mix(base, shop, 0.5);
+          } else if (vWin > 5.5 && vWin < 6.5) {
+            // Ornamenterad fasad: höga spröjsade fönster med ljus stenomfattning,
+            // fönsterbänk, överstycke och våningsband
+            vec3 trim = vec3(0.78, 0.74, 0.66);
+            float gf = step(vWallUv.y, 1.0);
+            float x0 = 0.32, x1 = 0.68, y0 = 0.24 + 0.04 * gf, y1 = 0.80;
+            float w = smoothstep(x0, x0 + 0.02, c.x) * (1.0 - smoothstep(x1 - 0.02, x1, c.x)) * smoothstep(y0, y0 + 0.02, c.y) * (1.0 - smoothstep(y1 - 0.02, y1, c.y));
+            float fr = smoothstep(x0 - 0.05, x0 - 0.03, c.x) * (1.0 - smoothstep(x1 + 0.03, x1 + 0.05, c.x)) * smoothstep(y0 - 0.04, y0 - 0.02, c.y) * (1.0 - smoothstep(y1 + 0.03, y1 + 0.05, c.y));
+            float lintel = smoothstep(x0 - 0.08, x0 - 0.06, c.x) * (1.0 - smoothstep(x1 + 0.06, x1 + 0.08, c.x)) * smoothstep(y1 + 0.05, y1 + 0.06, c.y) * (1.0 - smoothstep(y1 + 0.11, y1 + 0.12, c.y));
+            float sill = smoothstep(x0 - 0.07, x0 - 0.05, c.x) * (1.0 - smoothstep(x1 + 0.05, x1 + 0.07, c.x)) * smoothstep(y0 - 0.08, y0 - 0.07, c.y) * (1.0 - smoothstep(y0 - 0.04, y0 - 0.03, c.y));
+            float band = 1.0 - smoothstep(0.025, 0.04, c.y);
+            float bars = max(1.0 - smoothstep(0.006, 0.014, abs(c.x - 0.5)), 1.0 - smoothstep(0.006, 0.014, abs(c.y - (y0 + (y1 - y0) * 0.68))));
+            vec3 g3 = mix(glass, vec3(0.82, 0.8, 0.76), bars);
+            col = mix(base, trim * (0.95 + 0.05 * c.y), max(max(fr, lintel * 1.0), max(sill, band * (1.0 - gf * 0.0))));
+            col = mix(col, g3, w);
+            col *= 1.0 - 0.18 * lintel * (1.0 - smoothstep(y1 + 0.11, y1 + 0.13, c.y)) * step(y1 + 0.115, c.y);
+            avg = mix(base, trim, 0.25) * 0.85 + glass * 0.15;
           } else if (vWin > 0.5 && vWin < 1.5 || vWin > 4.5) {
             // Vanliga fönster i rader per våning
             float w = smoothstep(0.24, 0.27, c.x) * (1.0 - smoothstep(0.73, 0.76, c.x)) * smoothstep(0.26, 0.29, c.y) * (1.0 - smoothstep(0.76, 0.79, c.y));
@@ -360,6 +377,70 @@ function addBand(buf, ring, y0, y1, out, c, under = true) {
   }
 }
 
+// Hörnkedjor (kvaderstenar i växelvis längd) i varje utåtgående hörn
+function addQuoins(buf, ring, y0, y1, c) {
+  let r = ring;
+  if (signedArea(r) > 0) r = r.slice().reverse();
+  const n = r.length;
+  if (n > 40) return;
+  const H = 0.62, gap = 0.08;
+  for (let i = 0; i < n; i++) {
+    const p = r[i], a = r[(i + n - 1) % n], b = r[(i + 1) % n];
+    const l1 = Math.hypot(p[0] - a[0], p[1] - a[1]), l2 = Math.hypot(b[0] - p[0], b[1] - p[1]);
+    if (l1 < 4 || l2 < 4) continue;
+    const e1 = [(p[0] - a[0]) / l1, (p[1] - a[1]) / l1], e2 = [(b[0] - p[0]) / l2, (b[1] - p[1]) / l2];
+    const cross = e1[0] * e2[1] - e1[1] * e2[0], dot = e1[0] * e2[0] + e1[1] * e2[1];
+    if (dot > 0.7 || cross > 0) continue; // bara tydliga, utåtgående hörn
+    let k = 0;
+    for (let y = y0; y + H <= y1; y += H, k++) {
+      const L2 = k % 2 ? 0.55 : 0.95, L1 = k % 2 ? 0.95 : 0.55;
+      const n2 = [-e2[1], e2[0]], n1 = [-e1[1], e1[0]];
+      addBox(buf, p[0] + e2[0] * L2 / 2 + n2[0] * 0.02, p[1] + e2[1] * L2 / 2 + n2[1] * 0.02, L2, 0.16, y, y + H - gap, e2[0], e2[1], c);
+      addBox(buf, p[0] - e1[0] * L1 / 2 + n1[0] * 0.02, p[1] - e1[1] * L1 / 2 + n1[1] * 0.02, L1, 0.16, y, y + H - gap, e1[0], e1[1], c);
+    }
+  }
+}
+// Fasad närmast en riktning (vinkel atan2(x, z))
+function facadeToward(ring, ang) {
+  let r = ring;
+  if (signedArea(r) > 0) r = r.slice().reverse();
+  const wx = Math.sin(ang), wz = Math.cos(ang);
+  let best = null;
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 6) continue;
+    const nx = -(b[1] - a[1]) / len, nz = (b[0] - a[0]) / len;
+    const score = (nx * wx + nz * wz) * Math.min(len, 25);
+    if (!best || score > best.score) best = { a, b, nx, nz, len, score };
+  }
+  return best;
+}
+// Entréportal: trappa, pardörr, pilastrar, överstycke med fronton och två lyktor
+const DOOR = lin('#3b2a1e'), DOOR2 = lin('#5a3f2a'), STEP = lin('#8d8a83'), LANT = lin('#1f2224'), GLOW = lin('#ffe9b0').multiplyScalar(1.6);
+function addPortal(buf, f, base, g, trim) {
+  const ux = (f.b[0] - f.a[0]) / f.len, uz = (f.b[1] - f.a[1]) / f.len, nx = f.nx, nz = f.nz;
+  const mx = (f.a[0] + f.b[0]) / 2, mz = (f.a[1] + f.b[1]) / 2;
+  const at = (u, v) => [mx + ux * u + nx * v, mz + uz * u + nz * v];
+  // trappsteg ned till marken framför (bredare längst ned)
+  const ground = Math.min(g, base + 0.4), steps = Math.max(1, Math.min(4, Math.round((g - ground) / 0.17)));
+  for (let k = 0; k < steps; k++) {
+    const y1 = g - k * (g - ground) / steps, d = 0.5 + k * 0.4, [x, z] = at(0, d / 2);
+    addBox(buf, x, z, 3.6 + k * 0.5, d, base, y1, ux, uz, STEP);
+  }
+  const H = 3.0, W = 1.9;
+  let [x, z] = at(0, 0.06); addBox(buf, x, z, W, 0.12, g, g + H, ux, uz, DOOR);
+  for (const s of [-0.48, 0.48]) { [x, z] = at(s, 0.1); addBox(buf, x, z, 0.8, 0.06, g + 0.2, g + H - 0.3, ux, uz, DOOR2); }
+  for (const s of [-1, 1]) { [x, z] = at(s * (W / 2 + 0.28), 0.14); addBox(buf, x, z, 0.42, 0.28, g, g + H + 0.35, ux, uz, trim); }
+  [x, z] = at(0, 0.18); addBox(buf, x, z, W + 1.4, 0.36, g + H + 0.35, g + H + 0.75, ux, uz, trim);
+  // fronton: trappstegad triangel
+  for (let k = 0; k < 4; k++) { [x, z] = at(0, 0.16); addBox(buf, x, z, (W + 1.2) * (1 - k / 4.2), 0.3, g + H + 0.75 + k * 0.16, g + H + 0.91 + k * 0.16, ux, uz, trim); }
+  for (const s of [-1, 1]) {
+    [x, z] = at(s * (W / 2 + 1.0), 0.18); addBox(buf, x, z, 0.08, 0.3, g + 2.2, g + 2.3, ux, uz, LANT);
+    [x, z] = at(s * (W / 2 + 1.0), 0.3); addBox(buf, x, z, 0.26, 0.26, g + 1.9, g + 2.35, ux, uz, GLOW);
+    addBox(buf, x, z, 0.32, 0.32, g + 2.35, g + 2.45, ux, uz, LANT);
+  }
+}
+
 // Fasaden som bäst vetter åt ett väderstreck: { a, b, nx, nz, len }
 const DIRS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 function facade(ring, d) {
@@ -475,7 +556,7 @@ export function buildBuildings(list) {
     const wc = lin(b.wc).multiplyScalar(shade);
     // Taken ljusas upp lite: mörka tak blir annars svarta i skuggsidan
     const rc = lin(b.rc).lerp(ROOF_LIFT, 0.18).multiplyScalar(1.15 + ((i * 40503) % 100) / 1000);
-    const win = b.wt ?? 1;
+    const win = b.or && (b.wt ?? 1) === 1 ? 6 : b.wt ?? 1;
     // Fasadmaterial: data (OSM/landmärke), annars tegel för röda/bruna hus, träpanel på villor, puts i centrum
     { const w = lin(b.wc), red = w.r > w.g * 1.6 && w.r > w.b * 1.8;
       curFm = b.fm ?? (win === 3 ? (red ? 7 : 7) : win === 0 ? 0 : red && (win === 1 || win === 5) ? 1 : b.c ? 2 : eave - base > 13 ? 6 : 2); }
@@ -491,6 +572,15 @@ export function buildBuildings(list) {
       addBand(walls, ring, eave - (planes ? 0.45 : 0.6), eave + (planes ? 0.02 : 0.25), planes ? 0.35 : 0.25, trim);
       addBand(walls, ring, base, g + 0.15, 0.07, plinth, false);
       if (win !== 2 && eave - base > 7) addBand(walls, ring, base + fh - 0.12, base + fh + 0.1, 0.08, trim);
+    }
+    // Officiella/historiska hus: hörnkedjor och entréportal mot gatan
+    if (b.or) {
+      const fm0 = curFm; curFm = 0;
+      const trim = lin(b.tc || '#efeae0');
+      addQuoins(walls, ring, g + 0.1, eave - 0.6, trim);
+      const f = b.fd != null ? facadeToward(ring, b.fd) : null;
+      if (f && eave - g > 5) addPortal(walls, f, base, g, trim);
+      curFm = fm0;
     }
     if (b.sg) {
       const fc = facade(ring, b.sg.d);

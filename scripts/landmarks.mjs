@@ -9,6 +9,7 @@
 //       3 villa, 4 lärkpanel), pitch = taklutning i grader,
 //       tower = { at: 'west'|'east'|'north'|'south'|'center', w, h, spire, wc, rc }
 //       det = 1: profilerad takfotslist + sockel, trim = listens färg
+//       orn = 1: ornamenterad fasad (omfattningar, hörnkedjor, portal) – officiella/historiska hus
 //       sign = { t: text, d: fasadriktning, bg, fg }, flags = { n, d } (flaggstänger framför fasaden)
 
 export const LANDMARKS = [
@@ -25,27 +26,27 @@ export const LANDMARKS = [
   { match: 'Katolska kyrkan Umeå', s: 'gabled', pitch: 40, wc: '#e9e4d8', rc: '#3a3a3c' },
 
   // Centrum kring Rådhustorget och älven
-  { match: 'Rådhuset', fm: 1, e: 14, s: 'pyramidal', rh: 9, wc: '#9e4632', rc: '#2b2b2e', wt: 1,
+  { match: 'Rådhuset', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, e: 14, s: 'pyramidal', rh: 9, wc: '#9e4632', rc: '#2b2b2e', wt: 1,
     tower: { at: 'north', w: 5, h: 22, spire: 9, wc: '#9e4632', rc: '#2b2b2e' } },
   { match: 'Väven', wc: '#e4eaee', wt: 2 },
-  { match: 'Tullkammaren', fm: 1, s: 'gabled', pitch: 40, wc: '#a34b36', rc: '#5a5d61' },
-  { match: 'Hamnmagasinet', fm: 1, s: 'gabled', pitch: 35, wc: '#a34b36', rc: '#5a5d61' },
+  { match: 'Tullkammaren', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, s: 'gabled', pitch: 40, wc: '#a34b36', rc: '#5a5d61' },
+  { match: 'Hamnmagasinet', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, s: 'gabled', pitch: 35, wc: '#a34b36', rc: '#5a5d61' },
   { match: 'Umeå Folkets Hus', fm: 6, s: 'flat', wc: '#bdb8ae', wt: 2 },
-  { match: 'Smörasken', fm: 2, s: 'hipped', pitch: 30, e: 9.5, wc: '#e2c76a', rc: '#9a3b2b', det: 1, trim: '#f1ead6' },
+  { match: 'Smörasken', orn: 1, fm: 2, s: 'hipped', pitch: 30, e: 9.5, wc: '#e2c76a', rc: '#9a3b2b', det: 1, trim: '#f1ead6' },
   { match: 'von Ahnska magasinet', s: 'gabled', pitch: 35, wc: '#8f2e23', rc: '#3a3a3c', wt: 3 },
-  { match: 'Hovrätten för övre Norrland', fm: 2, s: 'hipped', pitch: 30, wc: '#e6d6ad', rc: '#3a3a3c' },
-  { match: 'Elite Hotel Mimer', fm: 2, s: 'hipped', pitch: 32, wc: '#dcc58f', rc: '#3a3a3c' },
-  { match: 'Umeå stadshus', fm: 2, s: 'hipped', pitch: 30, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Hovrätten för övre Norrland', orn: 1, det: 1, trim: '#f4efe2', fm: 2, s: 'hipped', pitch: 30, wc: '#e6d6ad', rc: '#3a3a3c' },
+  { match: 'Elite Hotel Mimer', orn: 1, det: 1, trim: '#f4efe2', fm: 2, s: 'hipped', pitch: 32, wc: '#dcc58f', rc: '#3a3a3c' },
+  { match: 'Umeå stadshus', orn: 1, fm: 2, s: 'hipped', pitch: 30, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
   { match: 'Åhlénshuset', fm: 6, s: 'flat', wc: '#c9c1b2' },
   { match: 'w120303285', h: 47, s: 'flat', wc: '#b8bec4', wt: 2 }, // Scandic Plaza, 14 våningar
-  { match: 'Länsresidenset i Umeå', fm: 2, s: 'hipped', pitch: 30, wc: '#e6cf8c', rc: '#3a3a3c' },
+  { match: 'Länsresidenset i Umeå', orn: 1, det: 1, trim: '#f4efe2', fm: 2, s: 'hipped', pitch: 30, wc: '#e6cf8c', rc: '#3a3a3c' },
   { match: 'Länsstyrelsen Västerbotten', fm: 6, s: 'flat', wc: '#c4bfb3' },
   { match: 'Landstingshuset', fm: 6, s: 'flat', wc: '#c7c2b8' },
-  { match: 'Umeå västra brandstation', fm: 1, s: 'gabled', pitch: 35, wc: '#a34b36', rc: '#3a3a3c' },
-  { match: 'Gamla lasarettet', fm: 2, s: 'hipped', pitch: 30, wc: '#e8dcc0', rc: '#3a3a3c' },
+  { match: 'Umeå västra brandstation', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, s: 'gabled', pitch: 35, wc: '#a34b36', rc: '#3a3a3c' },
+  { match: 'Gamla lasarettet', orn: 1, det: 1, trim: '#f4efe2', fm: 2, s: 'hipped', pitch: 30, wc: '#e8dcc0', rc: '#3a3a3c' },
   { match: 'Moritzska gården', s: 'gabled', pitch: 35, wc: '#e0c97c', rc: '#3a3a3c', wt: 3 },
   { match: 'Färgare Höglanders gård', s: 'gabled', pitch: 35, wc: '#d8c07a', rc: '#3a3a3c', wt: 3 },
-  { match: 'Umeå cellfängelse', fm: 2, s: 'hipped', pitch: 28, wc: '#e2d8c4', rc: '#3a3a3c' },
+  { match: 'Umeå cellfängelse', orn: 1, det: 1, trim: '#f4efe2', fm: 2, s: 'hipped', pitch: 28, wc: '#e2d8c4', rc: '#3a3a3c' },
 
   // Villor av Ragnar Östberg m.fl. längs Västra Strandgatan
   { match: 'Aschanska villan', s: 'mansard', wc: '#8f2e23', rc: '#2f2f31', wt: 3 },
@@ -54,7 +55,7 @@ export const LANDMARKS = [
   { match: 'Borgmästarvillan', s: 'hipped', pitch: 32, wc: '#ece2c8', rc: '#3a3a3c', wt: 3 },
 
   // Stationer och kommunikation
-  { match: 'Umeå centralstation', fm: 1, s: 'gabled', pitch: 40, wc: '#a34b36', rc: '#3a3a3c',
+  { match: 'Umeå centralstation', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, s: 'gabled', pitch: 40, wc: '#a34b36', rc: '#3a3a3c',
     tower: { at: 'center', w: 5, h: 17, spire: 6, wc: '#a34b36', rc: '#3a3a3c' } },
   { match: 'Umeå Östra', wc: '#cfe0e8', wt: 2 },
   { match: 'Umeå Busstation', s: 'flat', wc: '#a78558', wt: 2 },
@@ -78,14 +79,14 @@ export const LANDMARKS = [
   { match: 'Visionite Arena', fm: 5, s: 'flat', wc: '#9aa3aa' },
 
   // Umeå stadshus (f.d. K4-regementets byggnader + modern länkbyggnad)
-  { match: 'w467942858', fm: 2, s: 'hipped', pitch: 30, e: 13, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4', flags: { n: 3, d: 'north' } },
-  { match: 'Östra flygeln', fm: 2, s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
-  { match: 'Västra flygeln', fm: 2, s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
-  { match: 'Södra flygeln', fm: 2, s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'w467942858', orn: 1, fm: 2, s: 'hipped', pitch: 30, e: 13, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4', flags: { n: 3, d: 'north' } },
+  { match: 'Östra flygeln', orn: 1, fm: 2, s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Västra flygeln', orn: 1, fm: 2, s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Södra flygeln', orn: 1, fm: 2, s: 'hipped', pitch: 30, e: 11, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
   { match: 'Restaurangen', fm: 2, s: 'hipped', pitch: 28, e: 6, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
   { match: 'Länken', s: 'flat', e: 9, wc: '#b7c8d3', wt: 2 },
-  { match: 'Brohuset', fm: 2, e: 9, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
-  { match: 'Ryttmästaren', fm: 2, s: 'hipped', pitch: 30, e: 8, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Brohuset', orn: 1, fm: 2, e: 9, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
+  { match: 'Ryttmästaren', orn: 1, fm: 2, s: 'hipped', pitch: 30, e: 8, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4' },
   { match: 'Västra grindstugan', s: 'hipped', pitch: 32, e: 3.6, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4', wt: 3 },
   { match: 'Östra grindstugan', s: 'hipped', pitch: 32, e: 3.6, wc: '#e9dcae', rc: '#3e4247', det: 1, trim: '#f3efe4', wt: 3 },
 
@@ -102,7 +103,7 @@ export const LANDMARKS = [
   { match: 'w612069163', s: 'flat', e: 11, wc: '#9aa3a8', wt: 0 },
 
   // Universitetet: ledningshuset med skylt, nyare glashus
-  { match: 'Universitetsledningshuset', fm: 1, s: 'flat', e: 13, wc: '#7d3a2c', det: 1, trim: '#e8e2d2', sign: { t: 'UMEÅ UNIVERSITET', d: 'west', bg: '#1e3a5f', fg: '#ffffff' }, flags: { n: 3, d: 'west' } },
+  { match: 'Universitetsledningshuset', orn: 1, fm: 1, s: 'flat', e: 13, wc: '#7d3a2c', det: 1, trim: '#e8e2d2', sign: { t: 'UMEÅ UNIVERSITET', d: 'west', bg: '#1e3a5f', fg: '#ffffff' }, flags: { n: 3, d: 'west' } },
   { match: 'Aurora', s: 'flat', wc: '#b9c7cf', wt: 2 },
   { match: 'MIT-huset', s: 'flat', wc: '#9b4a36', det: 1, trim: '#e8e2d2' },
   { match: 'Lindellhallen', s: 'flat', wc: '#a65a40', det: 1 },
@@ -110,7 +111,7 @@ export const LANDMARKS = [
   { match: 'Polisutbildningshuset', s: 'gabled', pitch: 20, wc: '#c9c3b5', rc: '#3e4247', det: 1 },
 
   // Västerbottens museum på Gammlia (rött tegel) och väderkvarnen (egen modell)
-  { match: 'w123973040', s: 'hipped', pitch: 28, e: 11, wc: '#8e3b2c', rc: '#3e4247', det: 1, trim: '#efe9d8', sign: { t: 'VÄSTERBOTTENS MUSEUM', d: 'west', bg: '#3b2a22', fg: '#f2e6c8' } },
+  { match: 'w123973040', orn: 1, s: 'hipped', pitch: 28, e: 11, wc: '#8e3b2c', rc: '#3e4247', det: 1, trim: '#efe9d8', sign: { t: 'VÄSTERBOTTENS MUSEUM', d: 'west', bg: '#3b2a22', fg: '#f2e6c8' } },
   { match: 'Rundlogen', s: 'pyramidal', pitch: 40, wc: '#6b4a35', rc: '#4b3a2c', wt: 0 },
 
   // Gammlia och äldre gårdar

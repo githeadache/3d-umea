@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildBuildings, BuildingGrid } from './buildings.js';
 import { buildTrees } from './trees.js';
-import { buildLamps, buildCars, buildCabs, buildMills, buildPortals } from './props.js';
+import { buildLamps, buildCars, buildCabs, buildMills, buildPortals, buildFurniture, buildHedges } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
 import { groundMaterial } from './ground.js';
@@ -162,6 +162,18 @@ function buildCells(runs, type, y, uvScale) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
   return g;
+}
+// Rabatt: mörk jord med blomsterklungor, en ruta = 3 × 3 m
+function flowerCanvas() {
+  const S = 256, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
+  g.fillStyle = '#4a3b2c'; g.fillRect(0, 0, S, S);
+  const cols = ['#c8324a', '#e8c13a', '#f2f0ea', '#8a4fb8', '#e8742c', '#d95c8a'];
+  for (let i = 0; i < 260; i++) { g.fillStyle = 'rgba(60,100,45,0.9)'; g.beginPath(); g.arc(Math.random() * S, Math.random() * S, 4 + Math.random() * 6, 0, 7); g.fill(); }
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * S, y = Math.random() * S, c = cols[(Math.random() * cols.length) | 0];
+    for (let k = 0; k < 14; k++) { g.fillStyle = c; g.beginPath(); g.arc(x + (Math.random() - 0.5) * 18, y + (Math.random() - 0.5) * 18, 1.5 + Math.random() * 2, 0, 7); g.fill(); }
+  }
+  return cv;
 }
 // Gräs: en ruta = 6 × 6 m, grönt med strån och fläckar
 function grassCanvas() {
@@ -450,6 +462,16 @@ export async function loadCity(renderer, url, version = '') {
     new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(settsCanvas(), renderer) }));
   group.add(flatMat(sqMesh.material, LAYER.paved + 0.5, sqMesh));
 
+  // Rabatter (blommor i fläckar) och fontänbassänger
+  const beds = data.beds || [];
+  if (beds.length) {
+    const bedMesh = new THREE.Mesh(buildFlat(beds.filter((p) => p.k === 'b'), 0.12, () => '#ffffff', true, () => (v) => [v[0] / 3, v[1] / 3]),
+      new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(flowerCanvas(), renderer) }));
+    group.add(flatMat(bedMesh.material, LAYER.paved + 0.7, bedMesh));
+    const pool = new THREE.Mesh(buildFlat(beds.filter((p) => p.k === 'f'), 0.15, () => '#ffffff', true),
+      new THREE.MeshPhongMaterial({ color: '#4f88a8', specular: '#cfe6f2', shininess: 80 }));
+    group.add(flatMat(pool.material, LAYER.water + 0.5, pool));
+  }
   const waterGeo = buildFlat(data.water, Y.water, () => '#ffffff', false);
   const water = new THREE.Mesh(waterGeo, new THREE.MeshPhongMaterial({ color: '#3b6f8f', specular: '#9fc4dd', shininess: 60 }));
   group.add(flatMat(water.material, LAYER.water, water));
@@ -462,7 +484,7 @@ export async function loadCity(renderer, url, version = '') {
   const tileAt = (x, z, size = TILE) => {
     const gx = Math.floor(x / size), gz = Math.floor(z / size), k = size + ':' + gx + ',' + gz;
     let t = tiles.get(k);
-    if (!t) { t = { group: new THREE.Group(), x0: gx * size, z0: gz * size, size, b: [], trees: [], lamps: [], cars: [] }; tiles.set(k, t); group.add(t.group); }
+    if (!t) { t = { group: new THREE.Group(), x0: gx * size, z0: gz * size, size, b: [], trees: [], lamps: [], cars: [], furn: [] }; tiles.set(k, t); group.add(t.group); }
     return t;
   };
   data.buildings.forEach((b, i) => { b.__i = i; tileAt(b.r[0][0], b.r[0][1]).b.push(b); });
@@ -470,18 +492,19 @@ export async function loadCity(renderer, url, version = '') {
   split(data.trees || [], 4, 'trees');
   split(data.lamps || [], 3, 'lamps');
   split(data.cars || [], 4, 'cars');
+  { const f = data.furn || []; for (let i = 0; i < f.length; i += 4) tileAt(f[i + 1], f[i + 2]).furn.push(...f.slice(i, i + 4)); } // [typ, x, z, vinkel]
   const colliders = [];
   let tris = 0;
-  const trees = { count: 0, tris: 0 }, lamps = { count: 0, tris: 0 }, cars = { count: 0, tris: 0 };
+  const trees = { count: 0, tris: 0 }, lamps = { count: 0, tris: 0 }, cars = { count: 0, tris: 0 }, furn = { count: 0, tris: 0 };
   for (const t of tiles.values()) {
     const bb = buildBuildings(t.b);
     for (const m of bb.meshes) t.group.add(m);
     colliders.push(...bb.colliders); tris += bb.tris;
-    for (const [res, acc] of [[buildTrees(t.trees), trees], [buildLamps(t.lamps), lamps], [buildCars(t.cars), cars]]) {
+    for (const [res, acc] of [[buildTrees(t.trees), trees], [buildLamps(t.lamps), lamps], [buildCars(t.cars), cars], [buildFurniture(t.furn), furn]]) {
       for (const m of res.meshes) t.group.add(m);
       acc.count += res.count; acc.tris += res.tris;
     }
-    delete t.b; delete t.trees; delete t.lamps; delete t.cars;
+    delete t.b; delete t.trees; delete t.lamps; delete t.cars; delete t.furn;
   }
   // Stora marklager (vägar, torg, gräs) delas också upp i rutorna; terrängen själv
   // ligger kvar hel så att horisonten aldrig blir tom.
@@ -517,6 +540,8 @@ export async function loadCity(renderer, url, version = '') {
 
   const boats = buildBoats(data.boats || [], data.piers || []);
   for (const m of boats.meshes) group.add(m);
+  const hedges = buildHedges(data.hedges);
+  for (const m of hedges.meshes) group.add(m);
   const portals = buildPortals(data.portals);
   for (const m of portals.meshes) group.add(m);
   const cabs = buildCabs(data.cabs), mills = buildMills(data.mills);
@@ -527,7 +552,7 @@ export async function loadCity(renderer, url, version = '') {
 
   return {
     group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setView, tiles: tiles.size, art: data.art || [],
-    stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris) },
+    stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
   };
 }
 

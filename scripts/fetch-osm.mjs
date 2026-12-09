@@ -267,6 +267,7 @@ function makeBuilding(el, ring, holes, idx, lm) {
   if (lm) b.n = t.name || lm.match;
   if (core) b.c = 1;
   if (lm?.det) { b.dt = 1; if (lm.trim) b.tc = lm.trim; }
+  if (lm?.orn) b.or = 1;
   if (lm?.sign) b.sg = lm.sign;
   // Fasadmaterial (mönster i väggshadern): landmärke, annars OSM building:material
   const FMAT = { brick: 1, plaster: 2, render: 2, stucco: 2, cement_block: 6, stone: 3, granite: 3, sandstone: 3, limestone: 3, concrete: 6, metal: 5, steel: 5, aluminium: 5, metal_plates: 5 };
@@ -343,6 +344,18 @@ if (!craw) {
   await writeFile(CCACHE, craw);
 }
 const coverEls = JSON.parse(craw).elements;
+// Parkmöbler: bänkar, papperskorgar, fontäner, lekredskap, häckar, rabatter
+const FCACHE = new URL('./.cache/furniture.json', import.meta.url);
+let fraw = process.argv.includes('--refresh') ? null : await readFile(FCACHE, 'utf8').catch(() => null);
+if (!fraw) {
+  fraw = await fetchOverpass(`[out:json][timeout:120];(
+    node["amenity"~"^(bench|waste_basket|fountain|picnic_table|drinking_water)$"](${bb}); way["amenity"="fountain"](${bb});
+    node["leisure"="picnic_table"](${bb}); node["playground"](${bb}); way["playground"](${bb});
+    way["landuse"="flowerbed"](${bb}); way["barrier"="hedge"](${bb});
+  );out geom;`);
+  await writeFile(FCACHE, fraw);
+}
+const furnEls = JSON.parse(fraw).elements;
 console.log('Element:', data.elements.length);
 
 const ringsOf = (el) => {
@@ -671,6 +684,87 @@ for (const b of out.buildings) {
   }
   delete out._tunnels;
   console.log(`Tunnlar: ${tun.length}, mynningar: ${out.portals.length}`);
+}
+// ---------- Entrésida för ornamenterade hus: fasaden mot närmaste större gata ----------
+{
+  const big = new Set(['primary', 'secondary', 'tertiary', 'residential', 'pedestrian', 'unclassified', 'living_street', 'trunk', 'service']);
+  // bara den största delen av varje namngiven byggnad får en entré
+  const area = (r) => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+  const biggest = new Map();
+  for (const b of out.buildings) if (b.or) { const k = b.n || b; if (!biggest.has(k) || area(b.r) > area(biggest.get(k).r)) biggest.set(k, b); }
+  for (const b of biggest.values()) {
+    const [cx, cz] = centroid(b.r);
+    let best = Infinity, dx = 0, dz = 1;
+    for (const r of out.roads) { if (!big.has(r.k)) continue; for (const q of r.p) { const d = Math.hypot(q[0] - cx, q[1] - cz); if (d < best) { best = d; dx = q[0] - cx; dz = q[1] - cz; } } }
+    b.fd = Math.round(Math.atan2(dx, dz) * 100) / 100;
+  }
+}
+// ---------- Parkmöbler ----------
+// furn: [typ, x, z, vinkel*100]; 1 bänk, 2 papperskorg, 3 picknickbord, 4 fontän, 5 dricksvatten,
+// 6 gunga, 7 rutschkana, 8 klätterställning, 9 sandlåda, 10 gungdjur
+{
+  const PG = { swing: 6, basketswing: 6, slide: 7, sandpit: 9, springy: 10, seesaw: 10, rocker: 10 };
+  const paths = out.roads.filter((r) => ['footway', 'path', 'cycleway', 'pedestrian', 'track', 'service', 'residential', 'living_street'].includes(r.k));
+  const grid = new Map(), G = 40, key = (x, z) => Math.floor(x / G) + ',' + Math.floor(z / G);
+  for (const r of paths) for (let i = 1; i < r.p.length; i++) {
+    const a = r.p[i - 1], b = r.p[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / G) + 1;
+    for (let k = 0; k <= n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, kk = key(x, z); if (!grid.has(kk)) grid.set(kk, []); grid.get(kk).push([a, b]); }
+  }
+  // Riktning mot närmaste gångväg (bänken vänds så att man sitter med ansiktet mot vägen)
+  const face = (x, z) => {
+    let best = 12, ang = 0;
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const [a, b] of grid.get((Math.floor(x / G) + dx) + ',' + (Math.floor(z / G) + dz)) || []) {
+      const vx = b[0] - a[0], vz = b[1] - a[1], L2 = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[1]) * vz) / L2));
+      const px = a[0] + vx * t - x, pz = a[1] + vz * t - z, d = Math.hypot(px, pz);
+      if (d < best && d > 0.01) { best = d; ang = Math.atan2(px, pz); }
+    }
+    return ang;
+  };
+  const inB = (x, z) => x > LIM.x0 && x < LIM.x1 && z > LIM.z0 && z < LIM.z1;
+  out.furn = []; out.hedges = []; out.beds = [];
+  for (const e of furnEls) {
+    const t = e.tags || {};
+    if (e.type === 'node') {
+      const [x, z] = proj(e); if (!inB(x, z)) continue;
+      const ty = t.amenity === 'bench' ? 1 : t.amenity === 'waste_basket' ? 2 : t.amenity === 'picnic_table' || t.leisure === 'picnic_table' ? 3
+        : t.amenity === 'fountain' ? 4 : t.amenity === 'drinking_water' ? 5 : t.playground ? (PG[t.playground] || 8) : 0;
+      if (ty) out.furn.push([ty, r1(x), r1(z), Math.round((ty === 1 || ty === 3 ? face(x, z) : (e.id % 628) / 100) * 100)]);
+    } else if (e.geometry) {
+      const p = e.geometry.map(proj);
+      if (t.barrier === 'hedge') out.hedges.push(p.flatMap((q) => [r1(q[0]), r1(q[1])]));
+      else if (t.landuse === 'flowerbed' || t.amenity === 'fountain') out.beds.push({ r: open(p).map((q) => [r1(q[0]), r1(q[1])]), k: t.amenity === 'fountain' ? 'f' : 'b' });
+      else if (t.playground) { const [x, z] = centroid(open(p)); out.furn.push([PG[t.playground] || 8, r1(x), r1(z), (e.id % 628)]); }
+    }
+  }
+  // Extra bänkar och papperskorgar längs gångvägar i parker där OSM saknar dem
+  const have = out.furn.filter((f) => f[0] === 1).map((f) => [f[1], f[2]]);
+  let gen = 0;
+  for (const pk of parks) {
+    if (pk.cem) continue;
+    const bx = bboxOf(pk.r);
+    for (const r of paths) {
+      if (!['footway', 'path', 'cycleway', 'pedestrian'].includes(r.k)) continue;
+      let acc = 17;
+      for (let i = 1; i < r.p.length; i++) {
+        const a = r.p[i - 1], b = r.p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (L < 0.1) continue;
+        const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+        for (let d = 0; d < L; d += 1) {
+          if (++acc < 45) continue;
+          const side = (gen % 2 ? 1 : -1) * (r.w / 2 + 1.3);
+          const x = a[0] + ux * d - uz * side, z = a[1] + uz * d + ux * side;
+          if (x < bx.x0 || x > bx.x1 || z < bx.z0 || z > bx.z1 || !pip(x, z, pk.r)) continue;
+          acc = 0;
+          if (have.some((h) => Math.hypot(h[0] - x, h[1] - z) < 25)) continue;
+          have.push([x, z]); gen++;
+          out.furn.push([1, r1(x), r1(z), Math.round(Math.atan2(uz * side, -ux * side) * 100)]);
+          if (gen % 3 === 0) out.furn.push([2, r1(x + ux * 1.4), r1(z + uz * 1.4), 0]);
+        }
+      }
+    }
+  }
+  out.furn = out.furn.flat(); // platt: [typ, x, z, vinkel*100, …]
+  console.log(`Parkmöbler: ${out.furn.length / 4} (varav ${gen} genererade bänkar), häckar ${out.hedges.length}, rabatter/fontäner ${out.beds.length}`);
 }
 // ---------- Hotellskyltar ----------
 {
