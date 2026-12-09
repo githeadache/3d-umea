@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { groundAt } from './terrain.js';
+import { seasonU } from './season.js';
 
 // Sju trädtyper: 0 gran, 1 björk, 2 lövträd (lönn/lind), 3 poppel, 4 tall, 5 litet träd (rönn/apel),
 // 6 flerstammig trädgårdsbjörk.
@@ -19,20 +20,22 @@ const noise = (x, y, z) =>
   (Math.sin(x * 1.9 + y * 0.7) * Math.cos(z * 1.6 - y * 1.1) + Math.sin(x * 3.7 - z * 2.9 + y * 2.3) * 0.5) / 1.5;
 const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
 
-function finish(g, colors, keepUV = false) {
+// leaf: 0 stam/gren, 1 lövkrona, 2 barr (årstiderna färgar efter den)
+function finish(g, colors, keepUV = false, leaf = 0) {
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  g.setAttribute('aLeaf', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(leaf), 1));
   if (!keepUV) g.deleteAttribute('uv');
   return g.index ? g.toNonIndexed() : g;
 }
 function merge(geos) {
   const out = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'color', 'uv']) {
+  for (const name of ['position', 'normal', 'color', 'uv', 'aLeaf']) {
     if (!geos.every((g) => g.attributes[name])) continue;
     const arrs = geos.map((g) => g.attributes[name].array);
     const merged = new Float32Array(arrs.reduce((s, a) => s + a.length, 0));
     let o = 0;
     for (const a of arrs) { merged.set(a, o); o += a.length; }
-    out.setAttribute(name, new THREE.BufferAttribute(merged, name === 'uv' ? 2 : 3));
+    out.setAttribute(name, new THREE.BufferAttribute(merged, name === 'uv' ? 2 : name === 'aLeaf' ? 1 : 3));
   }
   out.computeBoundingSphere();
   return out;
@@ -64,7 +67,7 @@ function clump(crown, cx, cy, cz, r, sx, sy, sz, detail, seed, bump = 0.2, uvs =
     c.copy(crown.bot).lerp(crown.top, h).multiplyScalar(sh);
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
-  return finish(g, col, uvs);
+  return finish(g, col, uvs, crown.ever ? 2 : 1);
 }
 
 // Kronklump: i den enkla modellen en slät klump, i den detaljerade en tät inre klump plus ett
@@ -155,7 +158,7 @@ function tier(y, h, r, seg, seed, top, bot, hseg = 2) {
     c.copy(bot).lerp(top, t).multiplyScalar(0.55 + 0.5 * t);
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
-  return finish(g, col);
+  return finish(g, col, false, 2);
 }
 
 // ---------- Modeller ----------
@@ -175,6 +178,7 @@ function pine(hi) {
   const bark = (t) => C('#7a4a2c').lerp(C('#b0663a'), t);
   const parts = [limb(0, 0, 0, 0.3, 11.5, 0.1, 0.32, 0.16, hi ? 6 : 4, hi ? 3 : 1, bark)];
   const cr = crownOf([0.2, 11.3, 0], 9.6, 13, 3.4, '#4e6e3a', '#22381f');
+  cr.ever = true;
   const cl = hi
     ? [[0.2, 11.6, 0, 2.2], [-1.8, 10.9, 0.8, 1.6], [1.9, 10.6, -0.9, 1.5], [0.6, 12.6, 1.4, 1.4], [-0.6, 10.4, -1.7, 1.3]]
     : [[0, 11.2, 0.2, 3.0]];
@@ -249,6 +253,37 @@ const BUILDERS = [spruce, birch, broad, poplar, pine, small, clumpBirch];
 const NT = BUILDERS.length;
 
 // ---------- Material ----------
+// Årstider i shadern: vår = kala kvistar, sommar = som modellen, höst = gult/orange/rött,
+// vinter = rimfrost på lövträden och snö på barrträden. I den detaljerade modellen göms den
+// täta inre kronan vår och vinter, och lövskalet glesas ut så att grenverket syns.
+function seasonShader(sh, kind) {
+  sh.uniforms.uSeason = seasonU;
+  sh.uniforms.uNear = nearU;
+  const bare = '(uSeason < 0.5 || uSeason > 2.5)';
+  sh.vertexShader = 'uniform vec4 uNear;\nuniform float uSeason;\nattribute float aLeaf;\nvarying float vLeaf;\nvarying vec3 vTreeO;\n' +
+    sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' +
+      '  vLeaf = aLeaf;\n' +
+      '  vTreeO = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n' +
+      (kind === 'lo' ? '  if (distance(vTreeO, uNear.xyz) < uNear.w) transformed = vec3(0.0);\n' : '') +
+      (kind === 'hi' ? '  if (' + bare + ' && aLeaf > 0.5 && aLeaf < 1.5) transformed = vec3(0.0);\n' : ''));
+  let fs = 'uniform float uSeason;\nvarying float vLeaf;\nvarying vec3 vTreeO;\n' + sh.fragmentShader;
+  if (kind === 'leaf') fs = fs.replace('#include <map_fragment>', '#include <map_fragment>\n' +
+    '  if (' + bare + ' && vLeaf > 0.5 && vLeaf < 1.5 && fract(sampledDiffuseColor.r * 13.0) < 0.62) discard;\n');
+  fs = fs.replace('#include <color_fragment>', `#include <color_fragment>
+    if (vLeaf > 0.5 && vLeaf < 1.5) {
+      float tl = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+      float th = fract(sin(dot(vTreeO.xz, vec2(12.9898, 78.233))) * 43758.5453);
+      if (uSeason < 0.5) diffuseColor.rgb = mix(vec3(0.15, 0.12, 0.10), vec3(0.24, 0.32, 0.12), step(0.75, th) * 0.7) * (0.8 + tl * 3.0);
+      else if (uSeason > 1.5 && uSeason < 2.5) {
+        vec3 au = th < 0.55 ? vec3(0.80, 0.55, 0.06) : th < 0.8 ? vec3(0.85, 0.36, 0.05) : th < 0.92 ? vec3(0.50, 0.58, 0.12) : vec3(0.55, 0.12, 0.04);
+        diffuseColor.rgb = au * (0.45 + tl * 3.5);
+      } else if (uSeason > 2.5) diffuseColor.rgb = vec3(0.78, 0.82, 0.88) * (0.75 + tl * 2.0);
+    } else if (vLeaf > 1.5 && uSeason > 2.5) {
+      vec3 sUpV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.88, 0.92), smoothstep(0.3, 0.7, dot(normalize(vNormal), sUpV)) * 0.75);
+    }`);
+  sh.fragmentShader = fs;
+}
 const nearU = { value: new THREE.Vector4(0, -1e6, 0, NEAR_R) };
 let _lo = null, _hi = null, _leaf = null, _geoLo = null, _geoHi = null, _geoLeaf = null;
 function materials() {
@@ -256,14 +291,11 @@ function materials() {
   _hi = new THREE.MeshLambertMaterial({ vertexColors: true });
   _leaf = new THREE.MeshLambertMaterial({ vertexColors: true, map: leafTexture(), alphaTest: 0.45, side: THREE.DoubleSide });
   _lo = new THREE.MeshLambertMaterial({ vertexColors: true });
-  _lo.onBeforeCompile = (sh) => {
-    sh.uniforms.uNear = nearU;
-    sh.vertexShader = 'uniform vec4 uNear;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n' +
-      '  vec3 treeO = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n' +
-      '  if (distance(treeO, uNear.xyz) < uNear.w) transformed = vec3(0.0);\n');
-  };
-  _lo.customProgramCacheKey = () => 'treeLo';
+  for (const [m, kind] of [[_lo, 'lo'], [_hi, 'hi'], [_leaf, 'leaf']]) {
+    m.userData.season = true;
+    m.onBeforeCompile = (sh) => seasonShader(sh, kind);
+    m.customProgramCacheKey = () => 'tree-' + kind;
+  }
   _geoLo = BUILDERS.map((f) => f(false));
   _geoHi = []; _geoLeaf = [];
   for (const f of BUILDERS) {

@@ -151,6 +151,20 @@ Commons (de lagras inte i repot); `scripts/art-photos.mjs` hämtar uppgifterna v
 `wikimedia_commons`/`wikidata` och tar bara med fritt licensierade foton (CC/public domain).
 Hela rundan är ~15 km och tar ~40 min.
 
+## Årstider
+
+**Y** (B på höger Quest-kontroll, A på handkontroll) bläddrar mellan vår, sommar, höst och vinter
+(`src/season.js`):
+
+- **Vår** – grönt gräs, kala lövträd (glest grenverk, i den enkla modellen brunaktiga kronor)
+- **Sommar** – grönt och lummigt
+- **Höst** – björkarna gula, en del lövträd orange och röda
+- **Vinter** – snö på mark, tak, parker och biltak, plogade gator, isbelagd älv, rimfrost på
+  lövträden och snö ovanpå granar och tallar
+
+Träden färgas i sin egen shader (varje hörn är märkt som stam, lövkrona eller barr). Övriga material
+får ett snölager som lägger snö på uppåtvända ytor.
+
 ## Bussarna (Ultra)
 
 Ultras stadslinjer 1, 2, 3, 5, 7, 8, 9 och 80 kommer från OSM:s busslinjer (route=bus) med hållplatserna
@@ -240,6 +254,7 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 - `src/buildings.js` – hus, takformer, fönster-shader, kollision
 - `src/trees.js` – instansierade träd
 - `src/bus.js` – busslinjer, hållplatser, bussar och bussåkning
+- `src/season.js` – årstider (delad uniform och snölager)
 - `src/props.js` – gatlyktor och bilar
 - `src/boats.js` – båtar, bryggor och Sjöbris
 - `scripts/terrain.mjs` / `src/terrain.js` – höjddata och terräng

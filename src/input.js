@@ -30,6 +30,7 @@ export class Input {
       if (!e.repeat && e.code === 'KeyB') this._queued.add('prev');
       if (!e.repeat && e.code === 'KeyJ') this._queued.add('bus');
       if (!e.repeat && e.code === 'KeyL') this._queued.add('lines');
+      if (!e.repeat && e.code === 'KeyY') this._queued.add('season');
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -94,7 +95,7 @@ export class Input {
           s.roll += expo(x);
           s.sport ||= trigger;
           this._edge('camera', gp.buttons[4]?.pressed, now); // A
-          this._edge('reset', gp.buttons[5]?.pressed, now); // B
+          this._edge('season', gp.buttons[5]?.pressed, now); // B: årstid
           this._edge('art', gp.buttons[3]?.pressed, now); // höger spak-klick: konstrundan
           this._edge('next', gp.buttons[1]?.pressed, now); // grepp: nästa verk
         }
@@ -117,6 +118,7 @@ export class Input {
         this._edge('art', gp.buttons[1]?.pressed, now); // B/○: konstrundan
         this._edge('next', gp.buttons[5]?.pressed, now); // RB: nästa verk
         this._edge('bus', gp.buttons[4]?.pressed, now); // LB: åk buss / nästa linje
+        this._edge('season', gp.buttons[0]?.pressed, now); // A/✕: årstid
         if (gp.vibrationActuator) this.haptics.push(gp.vibrationActuator);
       }
     }

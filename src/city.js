@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildBuildings, BuildingGrid } from './buildings.js';
 import { buildTrees, buildNearTrees } from './trees.js';
 import { buildBus } from './bus.js';
+import { snowAll } from './season.js';
 import { buildLamps, buildCars, buildCabs, buildMills, buildPortals, buildFurniture, buildHedges } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
@@ -471,13 +472,17 @@ export async function loadCity(renderer, url, version = '') {
     group.add(flatMat(bedMesh.material, LAYER.paved + 0.7, bedMesh));
     const pool = new THREE.Mesh(buildFlat(beds.filter((p) => p.k === 'f'), 0.15, () => '#ffffff', true),
       new THREE.MeshPhongMaterial({ color: '#4f88a8', specular: '#cfe6f2', shininess: 80 }));
+    pool.material.userData.snowMode = 'flat'; pool.material.userData.snowAmount = 0.85;
     group.add(flatMat(pool.material, LAYER.water + 0.5, pool));
   }
   const waterGeo = buildFlat(data.water, Y.water, () => '#ffffff', false);
   const water = new THREE.Mesh(waterGeo, new THREE.MeshPhongMaterial({ color: '#3b6f8f', specular: '#9fc4dd', shininess: 60 }));
+  // Vinter: älven isbelagd
+  water.material.userData.snowMode = 'flat'; water.material.userData.snowAmount = 0.82;
   group.add(flatMat(water.material, LAYER.water, water));
 
-  for (const m of buildLines(data)) group.add(m);
+  // Vinter: vägar, räls och markeringar plogade (lite snö)
+  for (const m of buildLines(data)) { if (m.renderOrder === LAYER.road || m.renderOrder === LAYER.marking || m.renderOrder === LAYER.rail) m.material.userData.snowAmount = 0.3; group.add(m); }
 
   // Hus, träd, lyktor och bilar byggs i rutor om TILE × TILE m. Rutor bortom
   // siktavståndet ritas inte alls (setView), och dimman döljer kanten.
@@ -555,6 +560,7 @@ export async function loadCity(renderer, url, version = '') {
   const bus = buildBus(data, { bridgeHeight });
   group.add(bus.group);
   const update = (t) => { boats.update(t); mills.update(t); };
+  snowAll(group);
 
   return {
     group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setView, tiles: tiles.size, art: data.art || [],
