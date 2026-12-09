@@ -196,7 +196,7 @@ Som standard flyger du fritt och tittar dig omkring. Tryck **T** (klicka vänste
 för att slå på ringbanan: 15 ringar, ca 3 km: från Rådhustorget ned till älven, under östra bron, vändning och tillbaka över bron,
 västerut längs älven under västra bron och sedan upp över hustaken tillbaka till torget.
 Följ den orange ringen (ljuspelaren syns på håll) och pilen framför dig. Tiden startar vid första ringen,
-bästa tid sparas i headsetet. B/Y (R på tangentbordet) startar om.
+bästa tid sparas i headsetet. Y (R på tangentbordet) startar om.
 
 ## Styrning (mode 2)
 
