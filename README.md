@@ -96,8 +96,17 @@ allt mindre än så, i skog används lägsta punkten inom ≈ 70 m, och resultat
 centrum mer än halverades jämfört med tidigare. Husens golv läggs över den högsta markpunkten i
 fotavtrycket; i slänter syns en sockel eller suterrängvåningar. Där det står många hus jämnas marken
 ut kraftigt (≈ 120 m) till platåer – medianlutningen i centrum är ca 1 % – medan strandbankarna mot
-älven behåller sin form. (Lantmäteriets laserskannade
-markhöjdmodell vore ännu bättre men kräver inloggning på Geotorget.)
+älven behåller sin form.
+
+**Lantmäteriets markhöjdmodell.** `scripts/lm-dtm.mjs` kan i stället läsa Lantmäteriets
+Markhöjdmodell Nedladdning, grid 1+ (laserskannad kal mark, 1 m, CC BY 4.0). Filerna hämtas via
+Lantmäteriets STAC-katalog, och bara de delar som behövs läses, i 2 m upplösning. Nedladdningen kräver
+ett Geotorget-konto där produkten är beställd (gratis):
+
+    LM_USER=... LM_PASS=... npm run fetch-osm
+
+Resultatet sparas i `scripts/.cache/lm/`, så senare körningar behöver ingen inloggning. Med
+markhöjdmodellen hoppas filtreringen, platåutjämningen och strandsänkningen över.
 
 **Torg och trottoarer.** Parkeringar har asfalt med uppmålade platser längs ytans längsta kant, torg
 gatsten. Rådhustorget finns bara som gångvägar i OSM och läggs därför som den öppna ytan inom 75 m från

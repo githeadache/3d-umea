@@ -7,7 +7,7 @@ import { PNG } from 'pngjs';
 
 const Z = 14, STEP = 20;
 
-export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, buildings, woods }) {
+export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, buildings, woods, dtm }) {
   await mkdir(cacheDir, { recursive: true });
   const R = 6378137;
   const kx = (Math.PI / 180) * R * Math.cos((ORIGIN.lat * Math.PI) / 180), kz = (Math.PI / 180) * R;
@@ -108,6 +108,24 @@ export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, building
     }
   }
 
+  // Lantmäteriets markhöjdmodell (kal mark, 1 m) ersätter den filtrerade ytmodellen där den finns:
+  // medel av 2 m-punkterna i varje ruta.
+  let fromDtm = 0;
+  if (dtm) {
+    const r = Math.max(1, Math.round(STEP / 2 / dtm.res));
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const ci = Math.round((x0 + i * STEP - dtm.x0) / dtm.res), cj = Math.round((z0 + j * STEP - dtm.z0) / dtm.res);
+      let s = 0, c = 0;
+      for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) {
+        const ii = ci + a, jj = cj + b; if (ii < 0 || jj < 0 || ii >= dtm.w || jj >= dtm.h) continue;
+        const v = dtm.d[jj * dtm.w + ii]; if (Number.isFinite(v)) { s += v; c++; }
+      }
+      if (c > (2 * r + 1) ** 2 * 0.5) { H[j * nx + i] = s / c; fromDtm++; }
+    }
+    console.log(`  markhöjdmodell: ${fromDtm} av ${nx * nz} rutnätspunkter`);
+  }
+  const useDtm = fromDtm > nx * nz * 0.9;
+
   // Älvens yta: median av punkter i det största vattnet
   const big = water.slice().sort((a, b) => b.A - a.A);
   const river = big.filter((w) => w.A > 50000);
@@ -125,7 +143,7 @@ export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, building
   }
   // Mjuka upp land (inte älven) två gånger så att ytor kan draperas utan att skära
   let sm = rel.slice();
-  for (let pass = 0; pass < 2; pass++) { const src = sm.slice(); for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) {
+  for (let pass = 0; pass < (useDtm ? 1 : 2); pass++) { const src = sm.slice(); for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) {
     const k = j * nx + i;
     if (rel[k] < 0) continue;
     let s = 0, c = 0;
@@ -134,7 +152,7 @@ export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, building
   } }
   // Strandkant: rutpunkter på land inom 2 rutor från älven sänks mot vattnet
   const near = (i, j, d) => { for (let b = -d; b <= d; b++) for (let a = -d; a <= d; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && jj >= 0 && ii < nx && jj < nz && rel[jj * nx + ii] < 0) return true; } return false; };
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+  if (!useDtm) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const k = j * nx + i;
     if (rel[k] < 0) continue;
     if (near(i, j, 1)) sm[k] = Math.min(sm[k], 0.5 + sm[k] * 0.3);
@@ -142,8 +160,8 @@ export async function buildTerrain({ ORIGIN, LIM, water, pip, cacheDir, building
   }
   // Platå i den bebyggda staden: där det står många hus jämnas marken ut kraftigt
   // (≈ 120 m), så att kvarter och torg ligger plant. Strandbankarna (≤ 3 rutor från
-  // älven) och glest bebyggd mark behåller sin form.
-  {
+  // älven) och glest bebyggd mark behåller sin form. Behövs inte med markhöjdmodellen.
+  if (!useDtm) {
     const dens = new Float32Array(nx * nz);
     for (const r of buildings || []) {
       let cx = 0, cz = 0; for (const p of r) { cx += p[0]; cz += p[1]; } cx /= r.length; cz /= r.length;

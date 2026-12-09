@@ -5,6 +5,7 @@
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { LANDMARKS, AREAS } from './landmarks.mjs';
 import { buildTerrain, sampler } from './terrain.mjs';
+import { loadDTM } from './lm-dtm.mjs';
 import { artPhotos } from './art-photos.mjs';
 import { buildOrtho } from './ortho.mjs';
 
@@ -714,7 +715,8 @@ for (const g of out.green) {
 console.log(`Träd ${out.trees.length / 4}: karterade ${mapped}, alléer ${rows}, parker ${parkTrees}, skog ${out.trees.length / 4 - mapped - rows - parkTrees}`);
 
 // ---------- Terräng ----------
-out.terrain = await buildTerrain({ ORIGIN, LIM, pip, cacheDir: new URL('./.cache/dem/', import.meta.url),
+const dtm = await loadDTM({ ORIGIN, LIM, cacheDir: new URL('./.cache/lm/', import.meta.url) });
+out.terrain = await buildTerrain({ ORIGIN, LIM, pip, dtm, cacheDir: new URL('./.cache/dem/', import.meta.url),
   buildings: out.buildings.map((b) => b.r), woods: out.green.filter((g) => g.k === 'wood').map((g) => open(g.r)),
   water: out.water.map((w) => ({ r: open(w.r), holes: (w.holes || []).map(open), A: Math.abs(area(open(w.r))) })) });
 const groundAt = sampler(out.terrain);
