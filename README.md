@@ -19,10 +19,11 @@ Byggd med three.js + WebXR, stadsmodellen genereras från OpenStreetMap.
   Stadskyrkan med torn och spira, Rådhuset med pyramidtak och torn, Väven, Bildmuseet och konsthögskolan i lärk,
   Scandic Plaza (14 våningar), Östbergs villor längs Västra Strandgatan och Umeå Östras glaskub.
   Höjder och färger som inte står i OSM är uppskattningar.
-- **Träd:** ~19 500 – alla karterade enskilda träd (art och höjd från OSM där det finns), trädrader,
-  esplanaderna (björkar på mittremsan där gatan har två körbanor, annars längs trottoarerna), rader
-  längs parkernas gångvägar i ~60 m långa sträckor, trädgrupper i parkerna (öppna gräsmattor lämnas kvar)
-  och skog i utkanten. Sex typer: gran, tall, björk, lövträd, poppel och små träd (rönn/apel).
+- **Träd:** ~27 900, drygt hälften björkar – Umeå är *Björkarnas stad*. Alla karterade enskilda träd (art
+  och höjd från OSM där det finns), trädrader, esplanaderna (björkar på mittremsan där gatan har två körbanor,
+  annars längs trottoarerna), rader längs parkernas gångvägar i ~60 m långa sträckor, trädgrupper i parkerna
+  (öppna gräsmattor lämnas kvar), björkar – ofta flerstammiga – i villaträdgårdar och på gårdar i bostadsområdena,
+  och skog i utkanten. Sju typer: gran, tall, björk, flerstammig trädgårdsbjörk, lövträd, poppel och små träd (rönn/apel).
   Två detaljnivåer: alla träd ritas enkelt per ruta, och träden inom 230 m från kameran byts mot
   detaljerade modeller med grenar, björknäver och ett lövskal med genomsläppande lövtextur. De enkla
   träden inom samma radie göms i vertexshadern.

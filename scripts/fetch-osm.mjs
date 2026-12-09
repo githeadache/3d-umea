@@ -542,7 +542,7 @@ if (missing.length) console.log('  ej hittade:', missing.join(', '));
 }
 
 // ---------- Träd ----------
-// Typ: 0 gran, 1 björk, 2 lövträd (lönn/lind), 3 poppel, 4 tall, 5 litet träd (rönn/apel/körsbär)
+// Typ: 0 gran, 1 björk, 2 lövträd (lönn/lind), 3 poppel, 4 tall, 5 litet träd (rönn/apel/körsbär), 6 flerstammig björk
 const occupied = new Map(); // rutnät för avståndskontroll
 const okey = (x, z) => `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
 function near(x, z, d) {
@@ -688,7 +688,7 @@ for (const p of parks) {
     const cx = bx.x0 + hash(seedN++) * (bx.x1 - bx.x0), cz = bx.z0 + hash(seedN++) * (bx.z1 - bx.z0);
     if (!pip(cx, cz, r) || blocked(cx, cz)) continue;
     gI++;
-    const q = hash(seedN++), type = q < 0.45 ? 1 : q < 0.75 ? 2 : q < 0.85 ? 5 : q < 0.93 ? 0 : 3;
+    const q = hash(seedN++), type = q < 0.55 ? 1 : q < 0.65 ? 6 : q < 0.82 ? 2 : q < 0.9 ? 5 : q < 0.96 ? 0 : 3;
     const k = 2 + Math.floor(hash(seedN++) * 5);
     for (let j = 0, placed = 0; placed < k && j < k * 3; j++) {
       const an = hash(seedN++) * 6.283, d = j ? 4 + hash(seedN++) * 11 : 0, x = cx + Math.cos(an) * d, z = cz + Math.sin(an) * d;
@@ -699,6 +699,27 @@ for (const p of parks) {
 }
 const parkTrees = out.trees.length / 4 - mapped - rows;
 console.log(`Parkträd ${parkTrees}, varav längs gångvägar ${pathTrees}`);
+// 3b. Bostadsområden – "Björkarnas stad": björkar (ofta flerstammiga) i trädgårdar och på
+// gårdar, plus några fruktträd, lönnar och granar. Hus, vägar och planer hålls fria.
+{
+  let n0 = out.trees.length / 4;
+  for (const el of coverEls) {
+    if ((el.tags || {}).landuse !== 'residential') continue;
+    for (const r0 of ringsOf(el)) {
+      const r = open(r0), bx = bboxOf(r), A = Math.abs(area(r));
+      if (A < 800) continue;
+      const n = Math.min(700, Math.floor(A / 1000));
+      for (let i = 0, tries = 0; i < n && tries < n * 4; tries++) {
+        const x = bx.x0 + hash(seedN++) * (bx.x1 - bx.x0), z = bx.z0 + hash(seedN++) * (bx.z1 - bx.z0);
+        if (!pip(x, z, r) || near(x, z, 6) || blocked(x, z)) continue;
+        const q = hash(seedN++);
+        addTree(x, z, q < 0.45 ? 1 : q < 0.72 ? 6 : q < 0.84 ? 5 : q < 0.94 ? 2 : 0, 0.7 + hash(seedN++) * 0.5);
+        i++;
+      }
+    }
+  }
+  console.log(`Trädgårdsträd i bostadsområden: ${out.trees.length / 4 - n0}`);
+}
 // 4. Skog
 for (const g of out.green) {
   if (g.k !== 'wood') continue;
@@ -708,7 +729,7 @@ for (const g of out.green) {
     const x = bx.x0 + hash(seedN++) * (bx.x1 - bx.x0), z = bx.z0 + hash(seedN++) * (bx.z1 - bx.z0);
     if (!pip(x, z, r) || near(x, z, 4.5) || blocked(x, z)) continue;
     const q = hash(seedN++);
-    addTree(x, z, q < 0.32 ? 0 : q < 0.6 ? 4 : q < 0.9 ? 1 : 2, 0.75 + hash(seedN++) * 0.6);
+    addTree(x, z, q < 0.3 ? 0 : q < 0.55 ? 4 : q < 0.92 ? 1 : 2, 0.75 + hash(seedN++) * 0.6);
     i++;
   }
 }

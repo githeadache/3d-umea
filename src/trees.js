@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { groundAt } from './terrain.js';
 
-// Sex trädtyper: 0 gran, 1 björk, 2 lövträd (lönn/lind), 3 poppel, 4 tall, 5 litet träd (rönn/apel).
+// Sju trädtyper: 0 gran, 1 björk, 2 lövträd (lönn/lind), 3 poppel, 4 tall, 5 litet träd (rönn/apel),
+// 6 flerstammig trädgårdsbjörk.
 // data.trees är en platt lista [x, z, typ, skala*100, ...].
 //
 // Två detaljnivåer. Den enkla (LO) ritas per 800 m-ruta för alla träd. Den detaljerade (HI)
@@ -71,7 +72,7 @@ function clump(crown, cx, cy, cz, r, sx, sy, sz, detail, seed, bump = 0.2, uvs =
 let LEAVES = null;
 function leafy(parts, cr, x, y, z, r, sx, sy, sz, detail, seed, bump) {
   if (!LEAVES) { parts.push(clump(cr, x, y, z, r, sx, sy, sz, 0, seed, bump * 0.5)); return; }
-  parts.push(clump(cr, x, y, z, r * 0.78, sx, sy, sz, 1, seed, bump * 0.6));
+  parts.push(clump(cr, x, y, z, r * (cr.core || 0.78), sx, sy, sz, 1, seed, bump * 0.6));
   LEAVES.push(clump(cr, x, y, z, r * 1.08, sx, sy, sz, 1, seed + 5, bump * 0.8, true));
 }
 function leafTexture() {
@@ -181,15 +182,36 @@ function pine(hi) {
   cl.forEach(([x, y, z, r], i) => leafy(parts, cr, x, y, z, r, 1, 0.55, 1, hi ? 1 : 0, i * 2.7, 0.25));
   return merge(parts);
 }
+// Björk ("Björkarnas stad"): smal vit stam med svarta fläckar, luftig krona med hängande
+// grenverk (långsträckta klumpar längst ut och nederst), ljust gulgrönt löv.
+function birchCrown(parts, hi, cr, cl, seed) {
+  cl.forEach(([x, y, z, r, sy], i) => leafy(parts, cr, x, y, z, r, 1, sy, 1, hi ? 1 : 0, i * 1.9 + seed, 0.24));
+}
 function birch(hi) {
   const bark = birchBark();
-  const parts = [limb(0, 0, 0, 0.15, 9, 0, 0.21, 0.07, hi ? 7 : 4, hi ? 8 : 1, bark)];
-  const cr = crownOf([0, 8.2, 0], 4.2, 12.2, 2.6, '#9cc45f', '#3f6a2a');
+  const parts = [limb(0, 0, 0, 0.15, 10, 0, 0.21, 0.06, hi ? 7 : 4, hi ? 9 : 1, bark)];
+  const cr = crownOf([0, 8.4, 0], 4.0, 12.6, 2.7, '#a6cc62', '#46742c');
+  cr.core = 0.62;
   const cl = hi
-    ? [[0, 9.8, 0, 1.9, 1.35], [-1.2, 7.8, 0.5, 1.6, 1.25], [1.1, 7.4, -0.6, 1.5, 1.3], [0.4, 6.2, 1.1, 1.3, 1.2], [-0.5, 6.0, -1.0, 1.2, 1.2], [0.3, 11.2, 0.2, 1.1, 1.2]]
-    : [[0, 9.2, 0, 2.1, 1.5], [0.4, 6.6, 0.3, 1.8, 1.3]];
-  if (hi) for (const [x, y, z] of cl.slice(1, 5)) parts.push(limb(0.05, y - 1.5, 0, x * 0.85, y + 0.2, z * 0.85, 0.07, 0.035, 4, 1, () => C('#cfcac0')));
-  cl.forEach(([x, y, z, r, sy], i) => leafy(parts, cr, x, y, z, r, 1, sy, 1, hi ? 1 : 0, i * 1.9 + 4, 0.22));
+    ? [[0, 10.2, 0, 1.7, 1.45], [-1.3, 8.2, 0.6, 1.45, 1.4], [1.2, 7.8, -0.7, 1.4, 1.45], [0.5, 6.8, 1.3, 1.2, 1.5], [-0.6, 6.6, -1.2, 1.15, 1.5],
+       [0.2, 11.6, 0.2, 1.0, 1.3], [-2.0, 6.4, -0.2, 0.75, 2.1], [2.0, 6.2, 0.4, 0.75, 2.2], [0.2, 5.6, -2.0, 0.7, 2.1], [-0.3, 5.8, 2.0, 0.7, 2.0]]
+    : [[0.1, 8.4, 0.1, 2.3, 2.0]];
+  if (hi) for (const [x, y, z] of cl.slice(1, 5)) parts.push(limb(0.05, y - 1.6, 0, x * 0.85, y + 0.3, z * 0.85, 0.07, 0.03, 4, 1, () => C('#d6d2c8')));
+  birchCrown(parts, hi, cr, cl, 4);
+  return merge(parts);
+}
+// Flerstammig trädgårdsbjörk: tre stammar som delar sig från roten
+function clumpBirch(hi) {
+  const bark = birchBark();
+  const stems = [[1.1, 0.5], [-0.9, 0.8], [0.1, -1.1]];
+  const parts = (hi ? stems : stems.slice(0, 2)).map(([dx, dz]) => limb(0, 0, 0, dx, 8.2, dz, 0.15, 0.05, hi ? 6 : 3, hi ? 7 : 1, bark));
+  const cr = crownOf([0, 7.4, 0], 3.4, 11, 3.2, '#a6cc62', '#46742c');
+  cr.core = 0.62;
+  const cl = hi
+    ? [[1.2, 8.6, 0.6, 1.5, 1.4], [-1.0, 8.9, 0.9, 1.5, 1.4], [0.1, 8.4, -1.3, 1.45, 1.45], [0, 10.2, 0, 1.3, 1.3],
+       [2.2, 6.4, 0.6, 0.8, 2.0], [-2.1, 6.6, 1.0, 0.8, 2.0], [0.2, 6.2, -2.3, 0.75, 2.1]]
+    : [[0.1, 8.0, 0.1, 2.6, 1.7]];
+  birchCrown(parts, hi, cr, cl, 31);
   return merge(parts);
 }
 function broad(hi) {
@@ -208,7 +230,7 @@ function poplar(hi) {
   const cr = crownOf([0, 9, 0], 2.8, 15.5, 2.1, '#6c9a48', '#2f5126');
   const cl = hi
     ? [[0, 6.0, 0, 1.9, 1.7], [0.3, 9.4, 0.2, 1.8, 1.8], [-0.2, 12.6, -0.1, 1.4, 1.8], [0.6, 7.6, -0.7, 1.3, 1.6]]
-    : [[0, 7.2, 0, 2.0, 2.3], [0.1, 11.6, 0, 1.5, 2.2]];
+    : [[0, 9.0, 0, 2.0, 3.2]];
   cl.forEach(([x, y, z, r, sy], i) => leafy(parts, cr, x, y, z, r, 1, sy, 1, hi ? 1 : 0, i * 2.1 + 15, 0.18));
   return merge(parts);
 }
@@ -223,7 +245,7 @@ function small(hi) {
   cl.forEach(([x, y, z, r], i) => leafy(parts, cr, x, y, z, r, 1, 0.8, 1, hi ? 1 : 0, i * 2.9 + 21, 0.22));
   return merge(parts);
 }
-const BUILDERS = [spruce, birch, broad, poplar, pine, small];
+const BUILDERS = [spruce, birch, broad, poplar, pine, small, clumpBirch];
 const NT = BUILDERS.length;
 
 // ---------- Material ----------
@@ -262,7 +284,7 @@ function place(x, z, t, k, m, col, y = footY(x, z)) {
   m.compose(_p.set(x, y, z), _q, _s.set(k, k * (0.88 + rnd * 0.25), k));
   // Nyansvariation; en del björkar och lövträd lite gulare
   const v = 0.86 + (((r >> 10) % 100) / 100) * 0.28;
-  const yellow = (t === 1 || t === 2) && ((r >> 17) % 100) > 82;
+  const yellow = (t === 1 || t === 2 || t === 6) && ((r >> 17) % 100) > 82;
   col.setRGB(v * (yellow ? 1.06 : 1), v, v * (yellow ? 0.78 : 1));
 }
 
