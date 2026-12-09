@@ -33,13 +33,15 @@ const VIEW_STEPS = [600, 900, 1300, 2000, 3000];
 const viewParam = +new URLSearchParams(location.search).get('sikt');
 let viewDist = viewParam || (matchMedia('(pointer: coarse)').matches ? 900 : 2000);
 let viewChosen = !!viewParam;
+let haze = 1; // vinter: tätare dis
 function applyView() {
-  scene.fog.near = Math.min(400, viewDist * 0.35);
-  scene.fog.far = viewDist;
+  scene.fog.near = Math.min(400, viewDist * 0.35) * haze;
+  scene.fog.far = viewDist * (haze < 1 ? 0.85 : 1);
 }
 applyView();
 
-scene.add(new THREE.HemisphereLight('#dfeeff', '#6b6a55', 1.6));
+const hemi = new THREE.HemisphereLight('#dfeeff', '#6b6a55', 1.6);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight('#fff4e0', 2.2);
 sun.position.set(-0.5, 0.8, 0.6);
 scene.add(sun);
@@ -49,13 +51,34 @@ const skyDome = new THREE.Mesh(
   new THREE.SphereGeometry(3000, 24, 12),
   new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color('#4f86c6') }, horizon: { value: SKY } },
+    uniforms: { top: { value: new THREE.Color('#4f86c6') }, horizon: { value: SKY }, sunDir: { value: new THREE.Vector3(-0.5, 0.8, 0.6).normalize() }, sunCol: { value: new THREE.Color('#fff4e0') }, glow: { value: 0 } },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float h = clamp(normalize(vP).y * 2.2, 0.0, 1.0); gl_FragColor = vec4(mix(horizon, top, h), 1.0); }',
+    // Solskenet (glow) syns bara när solen står lågt (vinter)
+    fragmentShader: 'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol; uniform float glow; varying vec3 vP; void main(){ vec3 d = normalize(vP); float h = clamp(d.y * 2.2, 0.0, 1.0); vec3 c = mix(horizon, top, h); float s = max(dot(d, sunDir), 0.0); c += sunCol * glow * (pow(s, 900.0) * 1.6 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.18); gl_FragColor = vec4(c, 1.0); }',
   }),
 );
 skyDome.renderOrder = -10;
 scene.add(skyDome);
+
+// Ljus per årstid. Vinter: låg sol i söder (~7° över horisonten), varmt ljus, grå himmel och dis.
+const LIGHT = {
+  summer: { sky: '#b9d3e6', top: '#4f86c6', hemiSky: '#dfeeff', hemiGround: '#6b6a55', hemi: 1.6, sun: '#fff4e0', sunI: 2.2, dir: [-0.5, 0.8, 0.6], glow: 0, haze: 1 },
+  autumn: { sky: '#c4d2dc', top: '#5f88b8', hemiSky: '#e6ebf0', hemiGround: '#6b6250', hemi: 1.5, sun: '#ffe7c4', sunI: 2.0, dir: [-0.6, 0.45, 0.8], glow: 0.3, haze: 0.85 },
+  winter: { sky: '#c3c8cd', top: '#8a97a6', hemiSky: '#d3d9e0', hemiGround: '#8c929a', hemi: 1.35, sun: '#ffc896', sunI: 1.5, dir: [0.35, 0.13, 1], glow: 1, haze: 0.55 },
+};
+function applySeasonLight(season) {
+  const L = season === 3 ? LIGHT.winter : season === 2 ? LIGHT.autumn : LIGHT.summer;
+  SKY.set(L.sky);
+  scene.fog.color.copy(SKY);
+  skyDome.material.uniforms.top.value.set(L.top);
+  skyDome.material.uniforms.sunCol.value.set(L.sun);
+  skyDome.material.uniforms.glow.value = L.glow;
+  hemi.color.set(L.hemiSky); hemi.groundColor.set(L.hemiGround); hemi.intensity = L.hemi;
+  sun.color.set(L.sun); sun.intensity = L.sunI;
+  sun.position.set(...L.dir).normalize();
+  skyDome.material.uniforms.sunDir.value.copy(sun.position);
+  haze = L.haze; applyView();
+}
 
 // Spelarens rigg: följer drönaren. Kameran är barn så att VR-huvudet rör sig fritt i riggen.
 const rig = new THREE.Group();
@@ -104,7 +127,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=23';
+const DATA_VERSION = '?v=24';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -238,7 +261,7 @@ function drawHud() {
 }
 
 window.__renderer = renderer; window.__scene = scene;
-window.__sim = { drone, course, autopilot, get tour() { return tour; }, get city() { return city; }, setLook: (p) => { lookPitch = p; }, setSeason: (v) => { seasonU.value = v; }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
+window.__sim = { drone, course, autopilot, get tour() { return tour; }, get city() { return city; }, setLook: (p) => { lookPitch = p; }, setSeason: (v) => { seasonU.value = v; applySeasonLight(v); }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((time) => {
@@ -295,6 +318,7 @@ renderer.setAnimationLoop((time) => {
   // Årstid: Y (B på höger Quest-kontroll, A på handkontroll) – vår, sommar, höst, vinter
   if (input.pressed.has('season')) {
     seasonU.value = (seasonU.value + 1) % 4;
+    applySeasonLight(seasonU.value);
     course.message = { text: SEASONS[seasonU.value].text, ttl: 2.5 }; hudTimer = 0;
   }
   if (bus && input.pressed.has('lines')) {

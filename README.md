@@ -162,6 +162,9 @@ Hela rundan är ~15 km och tar ~40 min.
 - **Vinter** – snö på mark, tak, parker och biltak, plogade gator, isbelagd älv, rimfrost på
   lövträden och snö ovanpå granar och tallar
 
+Ljuset följer årstiden: på vintern står solen lågt i söder (~7°) med varmt sken och glöd på himlen,
+himlen är grå och diset tätare; på hösten står solen lägre och ljuset är mjukare.
+
 Träden färgas i sin egen shader (varje hörn är märkt som stam, lövkrona eller barr). Övriga material
 får ett snölager som lägger snö på uppåtvända ytor.
 
