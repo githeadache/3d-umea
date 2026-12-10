@@ -109,6 +109,18 @@ ett Geotorget-konto där produkten är beställd (gratis):
 Resultatet sparas i `scripts/.cache/lm/`, så senare körningar behöver ingen inloggning. Med
 markhöjdmodellen hoppas filtreringen, platåutjämningen och strandsänkningen över.
 
+**Takfärger och hushöjder från Lantmäteriet.** `scripts/lm-buildings.mjs` hämtar med samma inloggning:
+
+- *Ortofoto* (nyaste färgortofotot, 2024, 0,16 m, CC BY 4.0): takets färg mäts i takytans inre del
+  (minst 1 m från kanten, skuggor och blänk bortsorterade) och ersätter OSM:s gissade takfärg.
+  Byggnader med färg taggad i OSM behåller den.
+- *Laserdata Skog* (punktmoln, COPC, nyaste skanningen, CC0): takfot och nockhöjd mäts ur punkterna
+  på taket mot marken runt huset, och takformen (platt eller sadeltak) avgörs av hur höjden faller
+  från nocken. Takform taggad i OSM vinner. Kräver paketet `copc` (`npm install --save-dev copc`).
+
+Produkterna ska vara beställda (gratis, öppna data) på Geotorget. Resultatet per byggnad sparas i
+`scripts/.cache/lm/`. Fasadfärger går inte att se i ortofoto; de kommer fortfarande från OSM.
+
 **Torg och trottoarer.** Parkeringar har asfalt med uppmålade platser längs ytans längsta kant, torg
 gatsten. Rådhustorget finns bara som gångvägar i OSM och läggs därför som den öppna ytan inom 75 m från
 torgets mitt. Runt husen i stadskärnan ligger trottoarer av betongplattor (≤ 6 m från fasaden) och hårdgjord
@@ -167,6 +179,20 @@ himlen är grå och diset tätare; på hösten står solen lägre och ljuset är
 
 Träden färgas i sin egen shader (varje hörn är märkt som stam, lövkrona eller barr). Övriga material
 får ett snölager som lägger snö på uppåtvända ytor.
+
+## Exportera 3D-kartan (glTF)
+
+I hjälprutan (*Styrning*) finns två knappar: **Området runt mig** (1,6 × 1,6 km, cirka 40 MB) och **Hela staden**
+(cirka 230 MB). Filen är glTF 2.0 binär (.glb) och öppnas i Blender, Unity, Unreal, Godot, three.js med flera.
+Upprepade objekt (träd, lyktor, bilar, bussar) exporteras som instanser (EXT_mesh_gpu_instancing).
+
+- Meter, x = öster, y = upp, z = söder. y = 0 är Umeälvens vattenyta.
+- Rotnoden *Umea* har `extras` med origo (lat/lon och SWEREF 99 TM), höjdnivå och en affin omräkning
+  från filens koordinater till SWEREF 99 TM (EPSG:3006), med största felet över området.
+- Källhänvisningen ligger i `asset.copyright` och ska följa med när kartan används vidare:
+  OpenStreetMap (ODbL), och Lantmäteriet och Sentinel-2/EOX (CC BY 4.0) där de använts.
+- Effekter som appen ritar i shadern följer inte med: stadsmarkskiktet (gårdar och trottoarer i centrum),
+  årstider och snö. Busslinjerna exporteras som band i linjefärg.
 
 ## Minikarta
 
@@ -269,6 +295,8 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 - `src/trees.js` – instansierade träd
 - `src/bus.js` – busslinjer, hållplatser, bussar och bussåkning
 - `src/minimap.js` – rund minikarta
+- `src/export.js` – export av 3D-kartan som glTF
+- `src/geo.js` – koordinater (lokala ↔ lat/lon ↔ SWEREF 99 TM)
 - `src/season.js` – årstider (delad uniform och snölager)
 - `src/props.js` – gatlyktor och bilar
 - `src/boats.js` – båtar, bryggor och Sjöbris

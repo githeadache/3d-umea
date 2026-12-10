@@ -8,6 +8,7 @@ import { buildTerrain, sampler } from './terrain.mjs';
 import { loadDTM } from './lm-dtm.mjs';
 import { artPhotos } from './art-photos.mjs';
 import { buildOrtho } from './ortho.mjs';
+import { roofsFromOrtho, heightsFromLaser } from './lm-buildings.mjs';
 
 // Söderut till och med Ön (Vakin, Öbacka), västerut till Volvos fabrik på Böleäng
 const BBOX = { s: 63.796, w: 20.193, n: 63.842, e: 20.330 };
@@ -370,6 +371,8 @@ const holesOf = (el) => el.type === 'relation'
 const roadWidth = {
   motorway: 14, trunk: 12, primary: 11, secondary: 9, tertiary: 8, residential: 6, unclassified: 6, living_street: 5,
   service: 4, pedestrian: 5, footway: 2.5, cycleway: 2.5, path: 2, steps: 2, track: 3,
+  // Av- och påfarter (busslinjerna går ofta här, t.ex. ramperna vid Hagaesplanaden) och bussgator
+  motorway_link: 7, trunk_link: 7, primary_link: 7, secondary_link: 6.5, tertiary_link: 6, busway: 7, road: 6,
 };
 
 const out = { origin: ORIGIN, bounds: LIM, buildings: [], roads: [], water: [], green: [], rail: [], trees: [], paved: [], lamps: [], cars: [], boats: [], piers: [] };
@@ -530,6 +533,10 @@ if (missing.length) console.log('  ej hittade:', missing.join(', '));
     if (a.det) { b.dt = 1; if (a.trim) b.tc = a.trim; }
     count[a.name] = (count[a.name] || 0) + 1;
   }
+  // Lantmäteriet: takfärger ur ortofoto, höjder och takform ur laserdata (om inloggning/cache finns)
+  const lmCache = new URL('./.cache/lm/', import.meta.url);
+  await roofsFromOrtho({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache });
+  await heightsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache });
   for (const b of out.buildings) { delete b._own; delete b._rs; }
   // Största hallen på Volvo får skylt, högsta huset på NUS helikopterplatta och skylt
   const inArea = (n) => out.buildings.filter((b) => b.ar === n);

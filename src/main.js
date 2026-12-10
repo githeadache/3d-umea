@@ -5,6 +5,7 @@ import { groundAt } from './terrain.js';
 import { Autopilot } from './autopilot.js';
 import { ArtTour } from './art.js';
 import { seasonU, SEASONS } from './season.js';
+import { exportCity, download } from './export.js';
 let tour = null;
 const autopilot = new Autopilot();
 const gy = (x, z) => Math.max(0, groundAt(x, z));
@@ -127,7 +128,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=25';
+const DATA_VERSION = '?v=26';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -250,6 +251,26 @@ function placeMinimap(dt) {
   mm.update(dt, p, rig.rotation.y, drone.pos.y - gy(drone.pos.x, drone.pos.z), ride, city.bus?.linesVisible);
 }
 
+// Export av 3D-kartan (glTF)
+async function exportGLB(all) {
+  if (!city) return null;
+  const el = document.getElementById('exp-status');
+  if (el) el.textContent = 'Exporterar …';
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    const blob = await exportCity(city, city.meta, all ? {} : { center: drone.pos, radius: 800 });
+    const name = all ? 'umea-3d.glb' : `umea-3d_${Math.round(drone.pos.x)}_${Math.round(drone.pos.z)}.glb`;
+    if (el) el.textContent = `Klart: ${name} (${(blob.size / 1e6).toFixed(1)} MB)`;
+    return { blob, name };
+  } catch (e) {
+    console.error(e);
+    if (el) el.textContent = 'Exporten misslyckades: ' + e.message;
+    return null;
+  }
+}
+document.getElementById('exp-near')?.addEventListener('click', async () => { const r = await exportGLB(false); if (r) download(r.blob, r.name); });
+document.getElementById('exp-all')?.addEventListener('click', async () => { const r = await exportGLB(true); if (r) download(r.blob, r.name); });
+
 let hudTimer = 0;
 function drawHud() {
   const g = hudCtx;
@@ -280,7 +301,7 @@ function drawHud() {
 }
 
 window.__renderer = renderer; window.__scene = scene;
-window.__sim = { drone, course, autopilot, get tour() { return tour; }, get city() { return city; }, setLook: (p) => { lookPitch = p; }, setSeason: (v) => { seasonU.value = v; applySeasonLight(v); }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
+window.__sim = { drone, course, autopilot, get tour() { return tour; }, get city() { return city; }, setLook: (p) => { lookPitch = p; }, exportGLB, setSeason: (v) => { seasonU.value = v; applySeasonLight(v); }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((time) => {

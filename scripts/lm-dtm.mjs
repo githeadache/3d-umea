@@ -9,23 +9,8 @@ import { fromUrl } from 'geotiff';
 
 const STAC = 'https://api.lantmateriet.se/stac-hojd/v1';
 
-// WGS84/SWEREF99 lat/lon (grader) → SWEREF99 TM (E, N), Gauss–Krüger enligt Lantmäteriet
-export function toSweref(lat, lon) {
-  const a = 6378137, f = 1 / 298.257222101, k0 = 0.9996, lon0 = 15, FN = 0, FE = 500000;
-  const e2 = f * (2 - f), n = f / (2 - f), ah = (a / (1 + n)) * (1 + n * n / 4 + n ** 4 / 64);
-  const A = e2, B = (5 * e2 ** 2 - e2 ** 3) / 6, C = (104 * e2 ** 3 - 45 * e2 ** 4) / 120, D = (1237 * e2 ** 4) / 1260;
-  const b1 = n / 2 - (2 * n * n) / 3 + (5 * n ** 3) / 16 + (41 * n ** 4) / 180;
-  const b2 = (13 * n * n) / 48 - (3 * n ** 3) / 5 + (557 * n ** 4) / 1440;
-  const b3 = (61 * n ** 3) / 240 - (103 * n ** 4) / 140;
-  const b4 = (49561 * n ** 4) / 161280;
-  const phi = (lat * Math.PI) / 180, dl = ((lon - lon0) * Math.PI) / 180;
-  const s = Math.sin(phi);
-  const phiS = phi - s * Math.cos(phi) * (A + B * s ** 2 + C * s ** 4 + D * s ** 6);
-  const xi = Math.atan(Math.tan(phiS) / Math.cos(dl)), eta = Math.atanh(Math.cos(phiS) * Math.sin(dl));
-  const N = FN + k0 * ah * (xi + b1 * Math.sin(2 * xi) * Math.cosh(2 * eta) + b2 * Math.sin(4 * xi) * Math.cosh(4 * eta) + b3 * Math.sin(6 * xi) * Math.cosh(6 * eta) + b4 * Math.sin(8 * xi) * Math.cosh(8 * eta));
-  const E = FE + k0 * ah * (eta + b1 * Math.cos(2 * xi) * Math.sinh(2 * eta) + b2 * Math.cos(4 * xi) * Math.sinh(4 * eta) + b3 * Math.cos(6 * xi) * Math.sinh(6 * eta) + b4 * Math.cos(8 * xi) * Math.sinh(8 * eta));
-  return [E, N];
-}
+export { toSweref } from '../src/geo.js';
+import { toSweref } from '../src/geo.js';
 
 // Returnerar ett lokalt raster { x0, z0, res, w, h, d: Float32Array } (NaN där data saknas),
 // eller null om varken cache eller inloggning finns.

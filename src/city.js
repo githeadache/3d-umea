@@ -456,6 +456,7 @@ export async function loadCity(renderer, url, version = '') {
   const squareUv = () => (v) => [v[0] / 4, v[1] / 4];
   if (data.urban?.length) {
     const u = buildUrban(data.urban, renderer);
+    u.userData.noExport = true; // ritas helt i shader (masker); i exporten syns marktexturen i stället
     group.add(flatMat(u.material, LAYER.urban, u));
   }
   const parkMesh = new THREE.Mesh(buildFlat(paved.filter((p) => p.k !== 'sq'), 0.1, () => '#ffffff', true, parkUv),
@@ -491,7 +492,7 @@ export async function loadCity(renderer, url, version = '') {
   const tileAt = (x, z, size = TILE) => {
     const gx = Math.floor(x / size), gz = Math.floor(z / size), k = size + ':' + gx + ',' + gz;
     let t = tiles.get(k);
-    if (!t) { t = { group: new THREE.Group(), x0: gx * size, z0: gz * size, size, b: [], trees: [], lamps: [], cars: [], furn: [] }; tiles.set(k, t); group.add(t.group); }
+    if (!t) { t = { group: new THREE.Group(), x0: gx * size, z0: gz * size, size, b: [], trees: [], lamps: [], cars: [], furn: [] }; tiles.set(k, t); t.group.name = `ruta_${size}_${gx}_${gz}`; group.add(t.group); }
     return t;
   };
   data.buildings.forEach((b, i) => { b.__i = i; tileAt(b.r[0][0], b.r[0][1]).b.push(b); });
@@ -505,10 +506,10 @@ export async function loadCity(renderer, url, version = '') {
   const trees = { count: 0, tris: 0 }, lamps = { count: 0, tris: 0 }, cars = { count: 0, tris: 0 }, furn = { count: 0, tris: 0 };
   for (const t of tiles.values()) {
     const bb = buildBuildings(t.b);
-    for (const m of bb.meshes) t.group.add(m);
+    for (const m of bb.meshes) { m.name ||= 'byggnader'; t.group.add(m); }
     colliders.push(...bb.colliders); tris += bb.tris;
-    for (const [res, acc] of [[buildTrees(t.trees), trees], [buildLamps(t.lamps), lamps], [buildCars(t.cars), cars], [buildFurniture(t.furn), furn]]) {
-      for (const m of res.meshes) t.group.add(m);
+    for (const [res, acc, nm] of [[buildTrees(t.trees), trees, 'träd'], [buildLamps(t.lamps), lamps, 'lyktor'], [buildCars(t.cars), cars, 'bilar'], [buildFurniture(t.furn), furn, 'möbler']]) {
+      for (const m of res.meshes) { m.name ||= nm; t.group.add(m); }
       acc.count += res.count; acc.tris += res.tris;
     }
     delete t.b; delete t.trees; delete t.lamps; delete t.cars; delete t.furn;
@@ -539,6 +540,7 @@ export async function loadCity(renderer, url, version = '') {
     group.remove(m); g0.dispose(); if (g !== g0) g.dispose();
   }
   const nearTrees = buildNearTrees(data.trees || []);
+  nearTrees.group.userData.noExport = true; // närbilds-träden finns redan som vanliga träd
   group.add(nearTrees.group);
   const setView = (pos, dist) => {
     nearTrees.update(pos);
@@ -566,7 +568,7 @@ export async function loadCity(renderer, url, version = '') {
 
   return {
     group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setView, tiles: tiles.size, art: data.art || [],
-    nearTrees, bus, minimap, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
+    nearTrees, bus, minimap, meta: { origin: data.origin, bounds: data.bounds, terrain: { level: data.terrain?.level } }, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
   };
 }
 

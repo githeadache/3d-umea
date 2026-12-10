@@ -45,7 +45,9 @@ function heightFn(roads, bridgeHeight) {
     for (const [x, z] of r.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
     return { p: r.p, acc, total, w: r.w, h: bridgeHeight(r.p, r.w >= 6 ? 9 : 6), x0: x0 - 10, x1: x1 + 10, z0: z0 - 10, z1: z1 + 10 };
   });
-  return (x, z) => {
+  // tx, tz = bussens färdriktning: en bro följs bara om den går åt samma håll som bussen,
+  // annars kör bussen under den (korsande bro)
+  return (x, z, tx = 0, tz = 0) => {
     let best = null;
     for (const b of bridges) {
       if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;
@@ -53,6 +55,7 @@ function heightFn(roads, bridgeHeight) {
         const a = b.p[i - 1], c = b.p[i], dx = c[0] - a[0], dz = c[1] - a[1], L2 = dx * dx + dz * dz || 1;
         const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
         const d = Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z);
+        if ((tx || tz) && Math.abs(tx * dx + tz * dz) / Math.sqrt(L2) < 0.8) continue;
         if (d < b.w / 2 + 2.5 && (!best || d < best.d)) best = { d, y: b.h((b.acc[i - 1] + Math.sqrt(L2) * t) / b.total) };
       }
     }
@@ -68,7 +71,8 @@ class Track {
     this.cum = new Float32Array(pts.length);
     for (let i = 0; i < pts.length; i++) {
       this.x[i] = pts[i][0] + N[i][0] * LANE; this.z[i] = pts[i][1] + N[i][1] * LANE;
-      this.y[i] = hAt(pts[i][0], pts[i][1]);
+      const pa = pts[Math.max(0, i - 1)], pb = pts[Math.min(pts.length - 1, i + 1)], tl = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) || 1;
+      this.y[i] = hAt(pts[i][0], pts[i][1], (pb[0] - pa[0]) / tl, (pb[1] - pa[1]) / tl);
       if (i) this.cum[i] = this.cum[i - 1] + Math.hypot(this.x[i] - this.x[i - 1], this.z[i] - this.z[i - 1]);
     }
     this.len = this.cum[pts.length - 1];
