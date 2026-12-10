@@ -31,6 +31,7 @@ export class Input {
       if (!e.repeat && e.code === 'KeyJ') this._queued.add('bus');
       if (!e.repeat && e.code === 'KeyL') this._queued.add('lines');
       if (!e.repeat && e.code === 'KeyY') this._queued.add('season');
+      if (!e.repeat && e.code === 'KeyM') this._queued.add('map');
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));

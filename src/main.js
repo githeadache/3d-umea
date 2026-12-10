@@ -127,7 +127,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=24';
+const DATA_VERSION = '?v=25';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -231,6 +231,25 @@ function updateArrow() {
   arrowMat.opacity = d < 25 ? 0.25 : 0.9;
 }
 
+// Minikartan: i VR nere till vänster i riggen (titta ned åt vänster), på skärmen fast i nedre högra hörnet
+function placeMinimap(dt) {
+  const mm = city?.minimap;
+  if (!mm) return;
+  const m = mm.mesh, vr = renderer.xr.isPresenting;
+  const parent = vr ? rig : camera;
+  if (m.parent !== parent) parent.add(m);
+  if (vr) {
+    m.position.set(-0.34, -0.36, -0.82); m.rotation.set(-0.5, 0.35, 0); m.scale.setScalar(0.24);
+  } else {
+    const hh = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), hw = hh * camera.aspect;
+    const s = Math.min(hh * 0.8, hw * 0.45);
+    m.position.set(hw - s / 2 - 0.03, -hh + s / 2 + 0.03, -1); m.rotation.set(0, 0, 0); m.scale.setScalar(s);
+  }
+  const ride = city.bus?.riding;
+  const p = ride ? ride.pos : drone.pos;
+  mm.update(dt, p, rig.rotation.y, drone.pos.y - gy(drone.pos.x, drone.pos.z), ride, city.bus?.linesVisible);
+}
+
 let hudTimer = 0;
 function drawHud() {
   const g = hudCtx;
@@ -316,6 +335,10 @@ renderer.setAnimationLoop((time) => {
     course.message = { text: v === 'chase' ? 'Vy: bakom bussen' : 'Vy: förarplatsen', ttl: 2 }; hudTimer = 0;
   }
   // Årstid: Y (B på höger Quest-kontroll, A på handkontroll) – vår, sommar, höst, vinter
+  if (city?.minimap && input.pressed.has('map')) {
+    city.minimap.visible = !city.minimap.visible;
+    course.message = { text: city.minimap.visible ? 'Karta visas' : 'Karta dold', ttl: 2 }; hudTimer = 0;
+  }
   if (input.pressed.has('season')) {
     seasonU.value = (seasonU.value + 1) % 4;
     applySeasonLight(seasonU.value);
@@ -329,7 +352,7 @@ renderer.setAnimationLoop((time) => {
   if (tour?.on && input.pressed.has('prev')) { tour.next(-1); hudTimer = 0; }
   // Autopilot när ingen styr på 10 s (inte under ringbanan)
   const f = inp.free;
-  const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view', 'season'];
+  const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view', 'season', 'map'];
   const steering = [...input.pressed].some((k) => !menuKeys.includes(k) && !(k === 'camera' && bus?.riding)) ||
     Math.abs(inp.throttle) + Math.abs(inp.yaw) + Math.abs(inp.pitch) + Math.abs(inp.roll) > 0.05 ||
     (f && (f.fwd || f.strafe || f.up));
@@ -380,6 +403,7 @@ renderer.setAnimationLoop((time) => {
     audio.osc2.frequency.setTargetAtTime(f * 1.51, t, 0.08);
   }
 
+  placeMinimap(dt);
   hudTimer -= dt;
   if (hudTimer <= 0) { drawHud(); hudTimer = 0.15; }
   renderer.render(scene, camera);

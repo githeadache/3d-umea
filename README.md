@@ -168,6 +168,13 @@ himlen är grå och diset tätare; på hösten står solen lägre och ljuset är
 Träden färgas i sin egen shader (varje hörn är märkt som stam, lövkrona eller barr). Övriga material
 får ett snölager som lägger snö på uppåtvända ytor.
 
+## Minikarta
+
+En rund, halvgenomskinlig karta (`src/minimap.js`) sitter nere till höger på skärmen; i VR ligger den nere till
+vänster (titta ned). Framåt är uppåt och N på ringen visar norr. Skalan följer höjden (250 m–1,6 km radie). När du
+åker buss visas din linje tjock i linjefärgen med hållplatser och linjens övriga bussar, och skalan blir ~800 m.
+Grundkartan (mark, vatten, gator, hus) ritas en gång ur stadsdatan. **M** visar/döljer.
+
 ## Bussarna (Ultra)
 
 Ultras stadslinjer 1, 2, 3, 5, 7, 8, 9 och 80 kommer från OSM:s busslinjer (route=bus) med hållplatserna
@@ -222,6 +229,7 @@ Bana, Återställ.
 | Årstid (vår/sommar/höst/vinter) | B | Y | A / ✕ |
 | Åk buss / nästa linje | vänster grepp | J | LB |
 | Busslinjer på/av | – | L | – |
+| Minikarta på/av | – | M | – |
 
 På datorn flyger du fritt: klicka i bilden för att låsa musen (Esc släpper), sikta med musen och gasa med pil upp –
 drönaren flyger dit siktet pekar, även uppåt och nedåt. Släpper du tangenterna bromsar den in och svävar.
@@ -260,6 +268,7 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 - `src/buildings.js` – hus, takformer, fönster-shader, kollision
 - `src/trees.js` – instansierade träd
 - `src/bus.js` – busslinjer, hållplatser, bussar och bussåkning
+- `src/minimap.js` – rund minikarta
 - `src/season.js` – årstider (delad uniform och snölager)
 - `src/props.js` – gatlyktor och bilar
 - `src/boats.js` – båtar, bryggor och Sjöbris
