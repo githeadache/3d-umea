@@ -358,6 +358,14 @@ if (!fraw) {
   await writeFile(FCACHE, fraw);
 }
 const furnEls = JSON.parse(fraw).elements;
+// Trafiksignaler: signalreglerade korsningar och övergångsställen med signal
+const SCACHE = new URL('./.cache/signals.json', import.meta.url);
+let sraw = process.argv.includes('--refresh') ? null : await readFile(SCACHE, 'utf8').catch(() => null);
+if (!sraw) {
+  sraw = await fetchOverpass(`[out:json][timeout:60];(node["highway"="traffic_signals"](${bb}); node["crossing"="traffic_signals"](${bb}); node["crossing:signals"="yes"](${bb}););out;`);
+  await writeFile(SCACHE, sraw);
+}
+const signalEls = JSON.parse(sraw).elements;
 console.log('Element:', data.elements.length);
 
 const ringsOf = (el) => {
@@ -1313,6 +1321,15 @@ console.log(`Gatlyktor ${out.lamps.length / 3}, bilar ${out.cars.length / 4}, to
 }
 
 for (const r of out.roads) delete r._id;
+// Trafiksignaler: [x, z, typ] platt; typ 0 = korsningens signal, 1 = övergångsställe med signal
+out.signals = [];
+for (const e of signalEls) {
+  if (e.type !== 'node') continue;
+  const [x, z] = proj(e);
+  if (x < LIM.x0 || x > LIM.x1 || z < LIM.z0 || z > LIM.z1) continue;
+  out.signals.push(x, z, e.tags?.highway === 'traffic_signals' ? 0 : 1);
+}
+console.log(`Trafiksignaler: ${out.signals.length / 3} (varav övergångsställen ${out.signals.filter((v, i) => i % 3 === 2 && v === 1).length})`);
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });
 await writeFile(new URL('../data/umea.json', import.meta.url), JSON.stringify(out));
 console.log(`Vägar ${out.roads.length}, vatten ${out.water.length}, grönt ${out.green.length}, räls ${out.rail.length}`);

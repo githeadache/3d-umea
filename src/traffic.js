@@ -111,6 +111,57 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     }
     return e.y;
   };
+  // ---------- Trafikljus ----------
+  // OSM:s signalpunkter knyts till närmaste korsning (korsningens signal inom 30 m, övergångsställe
+  // med signal inom 14 m). Korsningar närmare än 35 m varandra (t.ex. esplanadernas dubbla
+  // korsningar) delar samma styrning. Två faser: huvudvägens riktning och den korsande.
+  const nearJ = (x, z, r) => {
+    const res = [], gx = Math.floor(x / 40), gz = Math.floor(z / 40);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const n of jgrid.get((gx + i) * 100003 + gz + j) || []) if (Math.hypot(n.x - x, n.z - z) < r) res.push(n);
+    return res;
+  };
+  const sigNodes = new Set(), sg = data.signals || [];
+  for (let i = 0; i < sg.length; i += 3) {
+    let best = null, bd = sg[i + 2] ? 14 : 30;
+    for (const n of nearJ(sg[i], sg[i + 1], bd)) {
+      if ([...n.edges].some((e) => e.ra)) continue; // rondeller har inga ljus
+      const d = Math.hypot(n.x - sg[i], n.z - sg[i + 1]);
+      if (d < bd) { bd = d; best = n; }
+    }
+    if (best) sigNodes.add(best);
+  }
+  const G0 = 20, G1 = 14, YEL = 3, ALLRED = 2, CYC = G0 + G1 + 2 * (YEL + ALLRED);
+  const ctrls = [];
+  for (const n0 of sigNodes) {
+    if (n0.ctrl) continue;
+    const c = { nodes: [], off: 0, ax: 1, az: 0 };
+    const stack = [n0];
+    n0.ctrl = c;
+    while (stack.length) {
+      const n = stack.pop();
+      c.nodes.push(n);
+      for (const m of nearJ(n.x, n.z, 35)) if (sigNodes.has(m) && !m.ctrl) { m.ctrl = c; stack.push(m); }
+    }
+    // Huvudriktning: den största vägen genom korsningen
+    let br = -1;
+    for (const n of c.nodes) for (const e of n.edges) {
+      if (e.rank <= br) continue;
+      const p0 = e.a === n ? e.pts[0] : e.pts[e.pts.length - 1], p1 = e.a === n ? e.pts[Math.min(3, e.pts.length - 1)] : e.pts[Math.max(0, e.pts.length - 4)];
+      const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      if (L < 0.1) continue;
+      br = e.rank; c.ax = (p1[0] - p0[0]) / L; c.az = (p1[1] - p0[1]) / L;
+    }
+    c.off = (ctrls.length * 7.3) % CYC;
+    ctrls.push(c);
+  }
+  let T = 0;
+  // Fas för en färdriktning: 0 = längs huvudvägen, 1 = tvärs
+  const phaseOf = (c, fx, fz) => (Math.abs(fx * c.ax + fz * c.az) > 0.707 ? 0 : 1);
+  // Ljuset: 0 grönt, 1 gult, 2 rött
+  const light = (c, ph) => {
+    const t = (T + c.off) % CYC, s = ph ? G0 + YEL + ALLRED : 0, g = ph ? G1 : G0;
+    return t >= s && t < s + g ? 0 : t >= s + g && t < s + g + YEL ? 1 : 2;
+  };
   // Läge i ett körfält: s = meter från körfältets början (i färdriktningen)
   const at = (lane, s, o) => {
     const e = lane.e, u = Math.max(0, Math.min(e.len, lane.dir > 0 ? s : e.len - s));
@@ -129,6 +180,11 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   const stopAt = (lane) => (lane.to.junction ? Math.max(0, lane.e.len - lane.to.clear - HALF) : lane.e.len);
   // Riktning in i och ut ur en nod
   const endDir = (lane) => at(lane, lane.e.len - 0.5, {}), startDir = (lane) => at(lane, 0.5, {});
+  for (const l of lanes) { const d = endDir(l); l.dx = d.fx; l.dz = d.fz; if (l.to.ctrl) l.phase = phaseOf(l.to.ctrl, d.fx, d.fz); }
+  // Vänstersväng (x = öster, z = söder: vänster om (fx, fz) är (fz, -fx))
+  const isLeft = (lane, next) => { if (!next) return false; const s = startDir(next); return lane.dx * s.fz - lane.dz * s.fx < -0.35 && lane.dx * s.fx + lane.dz * s.fz > -0.8; };
+  // Mötande trafik i samma fas som inte korsar varandras väg (båda rakt fram/höger)
+  const opposite = (a, b) => a.dx * b.dx + a.dz * b.dz < -0.5;
 
   const rnd = (() => { let s = 12345; return () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); })();
   function chooseNext(lane) {
@@ -166,7 +222,7 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
       if (camPos && tries < 40 && Math.hypot(p0.x - camPos.x, p0.z - camPos.z) < 350) continue;
       list.push(s); placed.set(lane, list);
       if (car.held) release(car);
-      Object.assign(car, { lane, s, v: 0, next: chooseNext(lane), held: [], wait: 0, bx: 0, bz: 0 });
+      Object.assign(car, { lane, s, v: 0, next: chooseNext(lane), plan: [], held: [], wait: 0, bx: 0, bz: 0 });
       const p = at(lane, s, {});
       car.pos.set(p.x, p.y, p.z); car.yaw = Math.atan2(p.fx, p.fz); car.fx = p.fx; car.fz = p.fz;
       return true;
@@ -189,6 +245,45 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   group.name = 'trafik';
   group.userData.noExport = true; // rörliga bilar hör inte till den statiska modellen
   group.add(mesh);
+
+  // Trafikljusen: en stolpe med signal vid stopplinjen, till höger om varje infart
+  const heads = [];
+  for (const c of ctrls) for (const n of c.nodes) for (const l of n.in) {
+    if (l.e.len < 6 || l.e.tu) continue;
+    const p = at(l, stopAt(l), {}), sh = l.e.w / 2 + 0.7 - (l.e.o ? 0 : l.e.off);
+    heads.push({ c, ph: l.phase, x: p.x - p.fz * sh, y: p.y, z: p.z + p.fx * sh, yaw: Math.atan2(-p.fx, -p.fz), st: -1 });
+  }
+  const sigGroup = new THREE.Group();
+  sigGroup.name = 'trafikljus';
+  group.add(sigGroup);
+  const lampMeshes = [];
+  if (heads.length) {
+    const dark = new THREE.MeshLambertMaterial({ color: 0x2a2d30 });
+    const pole = new THREE.CylinderGeometry(0.06, 0.07, 3.6, 6).translate(0, 1.8, 0);
+    const box = new THREE.BoxGeometry(0.34, 1.0, 0.24).translate(0, 3.05, 0);
+    const lamp = new THREE.CircleGeometry(0.11, 10);
+    const parts = [new THREE.InstancedMesh(pole, dark, heads.length), new THREE.InstancedMesh(box, dark, heads.length)];
+    for (let k = 0; k < 3; k++) {
+      const lm = new THREE.InstancedMesh(lamp.clone().translate(0, 3.37 - k * 0.32, 0.125), new THREE.MeshBasicMaterial({ toneMapped: false }), heads.length);
+      lampMeshes.push(lm); parts.push(lm);
+    }
+    const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), vp = new THREE.Vector3(), one0 = new THREE.Vector3(1, 1, 1);
+    heads.forEach((h, i) => { mm.compose(vp.set(h.x, h.y, h.z), qq.setFromAxisAngle(up, h.yaw), one0); for (const m of parts) m.setMatrixAt(i, mm); });
+    for (const m of parts) { m.frustumCulled = false; sigGroup.add(m); }
+  }
+  // Färg per lampa: [röd, gul, grön] tänd/släckt
+  const LAMP = [[0xff2a1a, 0x3a0d0a], [0xffb000, 0x3a2a08], [0x30ff60, 0x0a3014]];
+  function updateLights() {
+    let dirty = false;
+    heads.forEach((h, i) => {
+      const st = light(h.c, h.ph);
+      if (st === h.st) return;
+      h.st = st; dirty = true;
+      // st 0 grönt → lampa 2, 1 gult → lampa 1, 2 rött → lampa 0
+      for (let k = 0; k < 3; k++) lampMeshes[k].setColorAt(i, col.set(LAMP[k][k === 2 - st ? 0 : 1]));
+    });
+    if (dirty) for (const m of lampMeshes) m.instanceColor.needsUpdate = true;
+  }
 
   // ---------- Rumsligt index över alla fordon (bilar + bussar) ----------
   const hkey = (x, z) => Math.floor(x / CELL) * 100003 + Math.floor(z / CELL);
@@ -245,20 +340,31 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   // Korsningar som måste tas i ett svep: noden framför, och nästa nod om vägstumpen dit är kort
   // (t.ex. mellan körbanorna på en esplanad)
   const chain = (car) => {
-    const list = [car.lane.to], nx = car.next;
-    if (nx && nx.to.junction && nx.e.len < nx.to.clear + 2 * HALF + 5) list.push(nx.to);
+    // Flera korta stumpar i rad (esplanader): hela kedjan reserveras, och vägen genom den väljs nu
+    const list = [car.lane.to];
+    let l = car.next, i = 0;
+    while (l && l.to.junction && l.e.len < l.to.clear + 2 * HALF + 5 && list.length < 4 && !list.includes(l.to)) {
+      list.push(l.to);
+      if (i >= car.plan.length) car.plan.push(chooseNext(l));
+      l = car.plan[i++];
+    }
     return list;
   };
   function mayEnter(car) {
-    const n = car.lane.to, me = car.lane;
-    for (const m of chain(car)) for (const o of m.occ) if (o !== car && o.inLane !== me) return false;
+    const n = car.lane.to, me = car.lane, c = n.ctrl, left = isLeft(me, car.next);
+    for (const m of chain(car)) for (const o of m.occ) {
+      if (o === car || o.inLane === me) continue;
+      // Grönt åt båda hållen: mötande som kör rakt fram eller svänger höger går samtidigt
+      if (c && o.inLane.to === n && o.inLane.phase === me.phase && opposite(o.inLane, me) && !left && !o.left) continue;
+      return false;
+    }
     // Plats på andra sidan (annars blir bilen stående mitt i korsningen)
     if (!exitFree(car)) return false;
-    // Bussar i eller på väg in i korsningen har företräde (de följer sina linjer)
+    // Bussar i eller på väg in i korsningen har företräde (de följer sina linjer; vid ljus bara på grönt)
     for (const b of busList) {
       const dx = n.x - b.pos.x, dz = n.z - b.pos.z, dist = Math.hypot(dx, dz);
       if (dist < n.clear + 7 && (b.v > 0.3 || b.dwell > 0)) return false;
-      if (dist < 28 && (dx * b.fx + dz * b.fz) / dist > 0.5 && b.v > 0.5 && Math.abs(b.pos.y - car.pos.y) < 4) return false;
+      if (dist < 28 && (dx * b.fx + dz * b.fz) / dist > 0.5 && b.v > 0.5 && Math.abs(b.pos.y - car.pos.y) < 4 && (!c || light(c, phaseOf(c, b.fx, b.fz)) === 0)) return false;
     }
     const d = endDir(me), rx = -d.fz, rz = d.fx;
     const patient = car.wait > 4 + (car.id % 9) * 0.4; // någon vinkar fram: bryter dödläge
@@ -267,7 +373,11 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
       if (o.lead < 12) continue; // inte först i sin kö
       const a = o.lane.e, b = me.e;
       let yieldTo = false;
-      if (a.ra !== b.ra) yieldTo = a.ra; // rondellens trafik har företräde
+      if (c) {
+        // Trafikljus: bara de som har grönt samtidigt; den som svänger vänster väjer för mötande
+        if (o.lane.phase !== me.phase) continue;
+        yieldTo = left && opposite(o.lane, me) && !isLeft(o.lane, o.next);
+      } else if (a.ra !== b.ra) yieldTo = a.ra; // rondellens trafik har företräde
       else if (o.lane.rank !== me.rank) yieldTo = o.lane.rank > me.rank; // huvudled
       else {
         // Högerregeln: kommer den andra från höger?
@@ -294,8 +404,12 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     // Korsning: stanna vid stopplinjen tills det är fritt
     if (n.junction && !car.held.includes(n)) {
       const dist = sStop - car.s;
-      if (dist < Math.max(4, (car.v * car.v) / (2 * 3) + 3)) {
-        if (mayEnter(car)) { for (const m of chain(car)) { m.occ.add(car); car.held.push(m); } car.inLane = lane; car.wait = 0; }
+      // Rött, eller gult och bilen hinner stanna
+      let stop = false;
+      if (n.ctrl) { const st = light(n.ctrl, lane.phase); stop = st === 2 || (st === 1 && (car.v * car.v) / (2 * DEC) < dist + 0.5); }
+      if (stop && dist < (car.v * car.v) / (2 * 2.5) + 6) { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); if (car.v < 0.3) car.wait = 0; }
+      else if (dist < Math.max(4, (car.v * car.v) / (2 * 3) + 3)) {
+        if (mayEnter(car)) { for (const m of chain(car)) { m.occ.add(car); car.held.push(m); } car.inLane = lane; car.left = isLeft(lane, car.next); car.wait = 0; }
         else { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); if (car.v < 0.3) car.wait += dt; }
       }
     }
@@ -318,7 +432,7 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
       car.s -= e.len;
       car.prev = lane;
       car.lane = car.next;
-      car.next = chooseNext(car.lane);
+      car.next = car.plan.length ? car.plan.shift() : chooseNext(car.lane);
       const nw = at(car.lane, 0, {});
       car.bx += old.x - nw.x; car.bz += old.z - nw.z; // mjuk övergång mellan körfälten
     }
@@ -331,13 +445,22 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   }
 
   const sys = {
-    group, cars, lanes: lanes.length, nodes: nodes.size, tunnelLanes: lanes.filter((l) => l.e.tu).length,
+    group, cars, lanes: lanes.length, nodes: nodes.size, tunnelLanes: lanes.filter((l) => l.e.tu).length, signals: ctrls.length, signalNodes: sigNodes.size, signalHeads: heads.length,
+    light: (c, ph) => light(c, ph), ctrls,
     // För bussarna: fritt avstånd + 12 (bussen räknar mitt-till-mitt som mellan två bussar)
     gapAhead: (pos, fx, fz, self) => {
       let g = gapAhead(pos, fx, fz, self, 6, 45);
       // Korsningar framför där bilar är på väg igenom: vänta vid kanten
       const gx = Math.floor(pos.x / 40), gz = Math.floor(pos.z / 40);
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const n of jgrid.get((gx + i) * 100003 + gz + j) || []) {
+        if (n.ctrl) {
+          // Trafikljus: stanna på rött (och på gult om bussen hinner)
+          const dx = n.x - pos.x, dz = n.z - pos.z, along = dx * fx + dz * fz;
+          if (along > n.clear + 4 && along < 60 && Math.abs(dz * fx - dx * fz) < 6 && Math.abs((n.y ??= hAt(n.x, n.z)) - pos.y) < 6) {
+            const dn = Math.hypot(dx, dz) || 1, st = light(n.ctrl, phaseOf(n.ctrl, dx / dn, dz / dn)), v = self?.v || 0, dist = along - n.clear - 7;
+            if (st === 2 || (st === 1 && (v * v) / (2 * 3) < dist)) g = Math.min(g, dist);
+          }
+        }
         if (!n.occ.size) continue;
         let moving = false;
         for (const o of n.occ) if (o.v > 0.8) { moving = true; break; }
@@ -357,6 +480,8 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     get active() { return act.length; },
     update(dt, buses, cam) {
       camPos = cam || null;
+      T += dt;
+      updateLights();
       placed.clear();
       rebuild(buses);
       // två halvsteg vid stora tidssteg

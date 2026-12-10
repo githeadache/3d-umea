@@ -228,6 +228,13 @@ linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatse
   2. större väg före mindre (huvudled)
   3. mellan likvärdiga vägar högerregeln: den som kommer från höger kör först
 - **Dödläge:** om alla väntar på någon till höger vinkar en av dem fram de andra efter några sekunder.
+- **Trafikljus:** korsningar med OSM-taggen `highway=traffic_signals` (inom 30 m) eller ett övergångsställe
+  med signal (inom 14 m) får trafikljus; 24 styrningar över 38 korsningar. Korsningar närmare än 35 m
+  varandra (esplanaderna) delar styrning. Två faser: huvudvägens riktning 20 s grönt och den korsande 14 s,
+  med 3 s gult och 2 s allrött emellan. Bilar stannar på rött, och på gult om de hinner. Mötande som kör rakt
+  fram eller svänger höger kör samtidigt; den som svänger vänster väjer för mötande. Bussarna stannar också
+  på rött. Varje infart har en stolpe med signal vid stopplinjen. Övergångsställen med signal mitt på en
+  sträcka (utan korsning) styr ingenting än.
 - **Bussarna:** bilarna lämnar företräde åt bussar som är på väg in i en korsning. Bussarna bromsar för
   bilar framför sig och för bilar som är på väg genom en korsning.
 - **Fördelning:** trafiken följer med dit du är. Bilar långt bort flyttas till en ring 250–1000 m runt dig,
