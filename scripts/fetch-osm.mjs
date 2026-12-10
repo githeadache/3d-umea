@@ -390,8 +390,19 @@ for (const el of data.elements) {
     if (!w) continue;
     // Tunnlar (t.ex. gångtunnlarna under spåren vid stationen) ritas inte på marken;
     // mynningarna läggs ut efteråt. Passager genom hus (building_passage) ritas som vanligt.
-    if (t.tunnel && t.tunnel !== 'building_passage' && t.tunnel !== 'no') { (out._tunnels ||= []).push({ p: el.geometry.map(proj), w: Math.max(3, w) }); continue; }
-    out.roads.push({ p: el.geometry.map(proj), w, k: t.highway, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined, _id: el.id });
+    if (t.tunnel && t.tunnel !== 'building_passage' && t.tunnel !== 'no') {
+      (out._tunnels ||= []).push({ p: el.geometry.map(proj), w: Math.max(3, w) });
+      // Biltunnlar (t.ex. Ålidhemstunneln) ritas inte men behövs i trafikens vägnät
+      if (w >= 4) {
+        const o = t.oneway === '-1' ? -1 : ['yes', 'true', '1'].includes(t.oneway) ? 1 : undefined;
+        (out.tunnels ||= []).push({ p: el.geometry.map(proj), w, k: t.highway, o });
+      }
+      continue;
+    }
+    // o = enkelriktad (1 med ritriktningen, -1 mot), ra = rondell (alltid enkelriktad)
+    const ra = t.junction === 'roundabout' || t.junction === 'circular';
+    const o = t.oneway === '-1' ? -1 : ra || ['yes', 'true', '1'].includes(t.oneway) || (t.highway === 'motorway' && t.oneway !== 'no') ? 1 : undefined;
+    out.roads.push({ p: el.geometry.map(proj), w, k: t.highway, b: t.bridge === 'yes' ? 1 : undefined, l: parseInt(t.layer) || undefined, o, ra: ra ? 1 : undefined, _id: el.id });
     if (/esplanad|allé/i.test(t.name || '') && t.bridge !== 'yes') avenues.push({ p: el.geometry.map(proj), w, name: t.name });
   } else if (t.railway === 'rail' && el.geometry) {
     out.rail.push({ p: el.geometry.map(proj), b: t.bridge === 'yes' ? 1 : undefined });

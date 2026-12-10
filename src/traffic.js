@@ -1,0 +1,394 @@
+import * as THREE from 'three';
+import { resample, normals, heightFn } from './bus.js';
+import { carGeometry, CAR_COLORS } from './props.js';
+
+// Biltrafik på OSM:s vägnät.
+//  - Vägarna delas i kanter mellan korsningar; varje kant har ett körfält per tillåten riktning
+//    (enkelriktat och rondeller följs). Bilarna håller höger.
+//  - Bilföljning: avstånd till närmaste fordon (bil eller buss) framför i körfältet.
+//  - Korsningar: en bil kör bara in när korsningen är tom (eller bara upptagen av bilar från
+//    samma körfält). Företräde: större väg före mindre (huvudled), trafiken i en rondell före
+//    infarterna, och mellan likvärdiga vägar högerregeln: väj för den som kommer från höger.
+
+const RANK = {
+  motorway: 5, trunk: 5, motorway_link: 4, trunk_link: 4, primary: 4, primary_link: 4, secondary: 4,
+  secondary_link: 3, tertiary: 3, tertiary_link: 3, unclassified: 2, residential: 2, living_street: 1,
+};
+const VLIM = [0, 2.8, 8.3, 11.1, 13.9, 19.4]; // m/s per rang: gångfart, 30, 40, 50, 70 km/h
+const STEP = 2, HALF = 2.15, ACC = 2.2, DEC = 4.5;
+
+export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 } = {}) {
+  const hAt = heightFn(data.roads, bridgeHeight);
+  const CELL = 16, hash = new Map(); // rumsligt index över fordonen (fylls varje bildruta)
+  // Vägar på marken och i tunnel (tunnlarna ritas inte; bilarna kör där under marken)
+  const roads = [...data.roads, ...(data.tunnels || []).map((t) => ({ ...t, tu: 1 }))].filter((r) => RANK[r.k] && r.p.length > 1);
+  const K = (p) => Math.round(p[0] * 2) + ',' + Math.round(p[1] * 2);
+  // Hörn som delas av flera vägar (eller är vägändar) blir noder
+  const deg = new Map();
+  for (const r of roads) r.p.forEach((p, i) => { const k = K(p); deg.set(k, (deg.get(k) || 0) + (i === 0 || i === r.p.length - 1 ? 2 : 1)); });
+  const nodes = new Map();
+  const nodeAt = (p) => {
+    const k = K(p);
+    let n = nodes.get(k);
+    if (!n) { n = { x: p[0], z: p[1], out: [], in: [], edges: new Set(), occ: new Set(), app: [], clear: 0, junction: false }; nodes.set(k, n); }
+    return n;
+  };
+  // 1) Vägbitar mellan delade hörn
+  let segs = [];
+  for (const r of roads) {
+    let start = 0;
+    for (let i = 1; i < r.p.length; i++) {
+      if (i < r.p.length - 1 && deg.get(K(r.p[i])) < 2) continue;
+      const seg = r.p.slice(start, i + 1);
+      start = i;
+      segs.push({ p: seg, rA: RANK[r.k], rB: RANK[r.k], w: r.w, ra: !!r.ra, tu: !!r.tu, o: r.o || 0 });
+    }
+  }
+  // 2) Slå ihop bitar genom punkter där bara två bitar möts (OSM delar vägar även utan korsning),
+  //    så att korsningarna ligger i körfältens ändar och inte mitt i en kort stump
+  {
+    const ends = new Map();
+    const addEnd = (k, sg) => { if (!ends.has(k)) ends.set(k, new Set()); ends.get(k).add(sg); };
+    for (const sg of segs) { addEnd(K(sg.p[0]), sg); addEnd(K(sg.p[sg.p.length - 1]), sg); }
+    const rev = (sg) => { sg.p.reverse(); sg.o = -sg.o; [sg.rA, sg.rB] = [sg.rB, sg.rA]; };
+    for (const [k, set] of ends) {
+      if (set.size !== 2) continue;
+      let [a, b] = [...set];
+      if (a === b || a.dead || b.dead) continue;
+      // a ska sluta i k, b börja i k
+      if (K(a.p[a.p.length - 1]) !== k) rev(a);
+      if (K(b.p[0]) !== k) rev(b);
+      if (K(a.p[a.p.length - 1]) !== k || K(b.p[0]) !== k) continue;
+      if (a.o !== b.o || a.ra !== b.ra || a.tu !== b.tu) continue;
+      if (K(a.p[0]) === K(b.p[b.p.length - 1])) continue; // skulle bli en slinga
+      a.p = a.p.concat(b.p.slice(1)); a.rB = b.rB; a.w = Math.min(a.w, b.w);
+      b.dead = true;
+      const kb = K(b.p[b.p.length - 1]);
+      ends.get(kb).delete(b); ends.get(kb).add(a);
+      set.clear();
+    }
+    segs = segs.filter((sg) => !sg.dead);
+  }
+  // 3) Kanter och körfält (lane.rank = vägens klass där körfältet möter nästa korsning)
+  const edges = [], lanes = [];
+  for (const sg of segs) {
+    const seg = sg.p;
+    let L = 0;
+    for (let k = 1; k < seg.length; k++) L += Math.hypot(seg[k][0] - seg[k - 1][0], seg[k][1] - seg[k - 1][1]);
+    if (L < 0.5) continue;
+    const pts = resample(seg.flat(), STEP), N = normals(pts), cum = [0];
+    for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+    const e = { pts, N, cum, len: cum[cum.length - 1], rank: Math.max(sg.rA, sg.rB), w: sg.w, ra: sg.ra, tu: sg.tu, o: sg.o, y: null, a: nodeAt(seg[0]), b: nodeAt(seg[seg.length - 1]) };
+    // Körfältets förskjutning åt höger: halva körbanan på dubbelriktade vägar, mitten på enkelriktade
+    e.off = e.o ? 0 : Math.max(1.4, Math.min(2.4, e.w / 4));
+    edges.push(e);
+    e.a.edges.add(e); e.b.edges.add(e);
+    if (e.o !== -1) { const l = { e, dir: 1, from: e.a, to: e.b, rank: sg.rB }; lanes.push(l); e.a.out.push(l); e.b.in.push(l); }
+    if (e.o !== 1) { const l = { e, dir: -1, from: e.b, to: e.a, rank: sg.rA }; lanes.push(l); e.b.out.push(l); e.a.in.push(l); }
+  }
+  for (const n of nodes.values()) {
+    // Korsning: tre eller fler vägar, eller en slinga som börjar och slutar i samma punkt
+    n.junction = n.edges.size >= 3 || [...n.edges].some((e) => e.a === e.b);
+    let w = 0;
+    for (const e of n.edges) w = Math.max(w, e.w);
+    n.clear = n.junction ? w / 2 + 1.5 : 0;
+  }
+  // Korsningarna i ett grovt rutnät (för bussarna)
+  const jgrid = new Map();
+  for (const n of nodes.values()) if (n.junction) { const k = Math.floor(n.x / 40) * 100003 + Math.floor(n.z / 40); if (!jgrid.has(k)) jgrid.set(k, []); jgrid.get(k).push(n); }
+  const edgeY = (e) => {
+    if (e.y) return e.y;
+    e.y = new Float32Array(e.pts.length);
+    if (e.tu) {
+      // Tunnel: rak lutning mellan mynningarna
+      const y0 = hAt(e.pts[0][0], e.pts[0][1]), y1 = hAt(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);
+      for (let i = 0; i < e.pts.length; i++) e.y[i] = y0 + ((y1 - y0) * e.cum[i]) / (e.len || 1);
+      return e.y;
+    }
+    for (let i = 0; i < e.pts.length; i++) {
+      const a = e.pts[Math.max(0, i - 1)], b = e.pts[Math.min(e.pts.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      e.y[i] = hAt(e.pts[i][0], e.pts[i][1], (b[0] - a[0]) / L, (b[1] - a[1]) / L);
+    }
+    return e.y;
+  };
+  // Läge i ett körfält: s = meter från körfältets början (i färdriktningen)
+  const at = (lane, s, o) => {
+    const e = lane.e, u = Math.max(0, Math.min(e.len, lane.dir > 0 ? s : e.len - s));
+    let lo = 0, hi = e.cum.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (e.cum[m] <= u) lo = m; else hi = m; }
+    const t = (u - e.cum[lo]) / ((e.cum[hi] - e.cum[lo]) || 1), a = e.pts[lo], b = e.pts[hi], na = e.N[lo], nb = e.N[hi], y = edgeY(e);
+    const nx = na[0] + (nb[0] - na[0]) * t, nz = na[1] + (nb[1] - na[1]) * t, off = e.off * lane.dir;
+    o.x = a[0] + (b[0] - a[0]) * t + nx * off;
+    o.z = a[1] + (b[1] - a[1]) * t + nz * off;
+    o.y = y[lo] + (y[hi] - y[lo]) * t;
+    const dx = (b[0] - a[0]) * lane.dir, dz = (b[1] - a[1]) * lane.dir, L = Math.hypot(dx, dz) || 1;
+    o.fx = dx / L; o.fz = dz / L;
+    return o;
+  };
+  // Stopplinjen: bilens front en bit före den korsande vägen
+  const stopAt = (lane) => (lane.to.junction ? Math.max(0, lane.e.len - lane.to.clear - HALF) : lane.e.len);
+  // Riktning in i och ut ur en nod
+  const endDir = (lane) => at(lane, lane.e.len - 0.5, {}), startDir = (lane) => at(lane, 0.5, {});
+
+  const rnd = (() => { let s = 12345; return () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); })();
+  function chooseNext(lane) {
+    const n = lane.to;
+    let opts = n.out.filter((l) => l.e !== lane.e);
+    if (!opts.length) opts = n.out; // vändning vid återvändsgränd eller kartans kant
+    if (!opts.length) return null;
+    const d = endDir(lane);
+    let sum = 0;
+    const w = opts.map((l) => { const s = startDir(l), c = d.fx * s.fx + d.fz * s.fz; const v = (l.e.rank + 1) * (1.3 + c) * (l.e === lane.e ? 0.05 : 1); sum += v; return v; });
+    let r = rnd() * sum;
+    for (let i = 0; i < opts.length; i++) { r -= w[i]; if (r <= 0) return opts[i]; }
+    return opts[opts.length - 1];
+  }
+
+  // ---------- Bilar ----------
+  const total = lanes.reduce((s, l) => s + l.e.len, 0);
+  const count = Math.min(max, Math.round(total * density));
+  const cars = [];
+  const placed = new Map();
+  let camPos = null;
+  const release = (car) => { for (const m of car.held) m.occ.delete(car); car.held.length = 0; };
+  // ring = [r0, r1]: placera bilen i en ring runt kameran (trafiken följer med dit man är)
+  const spawn = (car, ring) => {
+    for (let tries = 0; tries < (ring ? 120 : 50); tries++) {
+      let r = rnd() * total, lane = lanes[0];
+      for (const l of lanes) { r -= l.e.len; if (r <= 0) { lane = l; break; } }
+      if (ring && camPos) { const m = lane.e.pts[lane.e.pts.length >> 1], d = Math.hypot(m[0] - camPos.x, m[1] - camPos.z); if (d < ring[0] || d > ring[1]) continue; }
+      if (lane.e.len < 12) continue;
+      const s = 3 + rnd() * (stopAt(lane) - 6);
+      const list = placed.get(lane) || [];
+      if (list.some((o) => Math.abs(o - s) < 14)) continue;
+      const p0 = at(lane, s, {});
+      if (hash.size && !free(p0.x, p0.z, 14, car)) continue;
+      if (camPos && tries < 40 && Math.hypot(p0.x - camPos.x, p0.z - camPos.z) < 350) continue;
+      list.push(s); placed.set(lane, list);
+      if (car.held) release(car);
+      Object.assign(car, { lane, s, v: 0, next: chooseNext(lane), held: [], wait: 0, bx: 0, bz: 0 });
+      const p = at(lane, s, {});
+      car.pos.set(p.x, p.y, p.z); car.yaw = Math.atan2(p.fx, p.fz); car.fx = p.fx; car.fz = p.fz;
+      return true;
+    }
+    return false;
+  };
+  for (let i = 0; i < count; i++) {
+    const car = { id: i, pos: new THREE.Vector3(), fx: 0, fz: 1, yaw: 0, half: HALF, lead: Infinity };
+    if (spawn(car)) cars.push(car);
+  }
+  placed.clear();
+
+  const mesh = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), cars.length);
+  mesh.frustumCulled = false;
+  mesh.name = 'trafik';
+  const col = new THREE.Color();
+  cars.forEach((c, i) => mesh.setColorAt(i, col.set(CAR_COLORS[(i * 7 + 3) % CAR_COLORS.length])));
+  let act = cars; // aktiva bilar (färre i VR)
+  const group = new THREE.Group();
+  group.name = 'trafik';
+  group.userData.noExport = true; // rörliga bilar hör inte till den statiska modellen
+  group.add(mesh);
+
+  // ---------- Rumsligt index över alla fordon (bilar + bussar) ----------
+  const hkey = (x, z) => Math.floor(x / CELL) * 100003 + Math.floor(z / CELL);
+  let busList = [];
+  const used = new Set();
+  function rebuild(buses) {
+    hash.clear();
+    for (const l of used) l.cars.length = 0;
+    used.clear();
+    for (const c of act) { (c.lane.cars ||= []).push(c); used.add(c.lane); }
+    busList = buses || [];
+    const add = (v) => { const k = hkey(v.pos.x, v.pos.z); let a = hash.get(k); if (!a) hash.set(k, (a = [])); a.push(v); };
+    for (const c of act) add(c);
+    for (const b of buses || []) { b.half = 6; b.fx = Math.sin(b.yaw); b.fz = Math.cos(b.yaw); add(b); }
+  }
+  // Fritt avstånd till närmaste fordon framför (i körfältet, inom 40 m)
+  function gapAhead(pos, fx, fz, self, halfSelf, range = 40) {
+    let best = Infinity;
+    // Bara rutorna som täcker sträckan framför (plus marginal för bussar och tvärställda bilar)
+    const ex = pos.x + fx * range, ez = pos.z + fz * range, M = 8;
+    const i0 = Math.floor((Math.min(pos.x, ex) - M) / CELL), i1 = Math.floor((Math.max(pos.x, ex) + M) / CELL);
+    const j0 = Math.floor((Math.min(pos.z, ez) - M) / CELL), j1 = Math.floor((Math.max(pos.z, ez) + M) / CELL);
+    for (let gi = i0; gi <= i1; gi++) for (let gj = j0; gj <= j1; gj++) {
+      const a = hash.get(gi * 100003 + gj);
+      if (!a) continue;
+      for (const o of a) {
+        if (o === self) continue;
+        const dx = o.pos.x - pos.x, dz = o.pos.z - pos.z, along = dx * fx + dz * fz;
+        if (along <= 0 || along > range) continue;
+        if (o.fx * fx + o.fz * fz < -0.4) continue; // mötande: i andra körfältet
+        // Den andras rektangel projicerad på min längs- och tvärsaxel (en tvärställd bil är lång åt sidan)
+        const sn = Math.abs(o.fx * fz - o.fz * fx), cs = Math.abs(o.fx * fx + o.fz * fz), wO = o.half > 3 ? 1.3 : 0.95, wS = halfSelf > 3 ? 1.3 : 0.95;
+        if (Math.abs(dz * fx - dx * fz) > wS + o.half * sn + wO * cs + 0.35) continue;
+        if (Math.abs(o.pos.y - pos.y) > 4) continue; // på en bro ovanför/under
+        const g = along - halfSelf - (o.half * cs + wO * sn);
+        // Överlappar redan (t.ex. där bussens rutt inte följer bilvägens mittlinje): den ena får köra ut
+        if (g < 0 && (o.half > 3 || halfSelf > 3 || (self && self.id < o.id))) continue;
+        best = Math.min(best, g);
+      }
+    }
+    return best;
+  }
+  // Ligger punkten fri (ingen bil inom r meter)?
+  function free(x, z, r, self) {
+    const gx = Math.floor(x / CELL), gz = Math.floor(z / CELL);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      for (const o of hash.get((gx + i) * 100003 + gz + j) || []) if (o !== self && Math.hypot(o.pos.x - x, o.pos.z - z) < r) return false;
+    }
+    return true;
+  }
+
+  const exitFree = (car) => { if (!car.next) return true; const n = car.lane.to, p = at(car.next, Math.min(car.next.e.len, n.clear + HALF + 2), {}); return free(p.x, p.z, 3.2, car); };
+  // Får bilen köra in i korsningen?
+  // Korsningar som måste tas i ett svep: noden framför, och nästa nod om vägstumpen dit är kort
+  // (t.ex. mellan körbanorna på en esplanad)
+  const chain = (car) => {
+    const list = [car.lane.to], nx = car.next;
+    if (nx && nx.to.junction && nx.e.len < nx.to.clear + 2 * HALF + 5) list.push(nx.to);
+    return list;
+  };
+  function mayEnter(car) {
+    const n = car.lane.to, me = car.lane;
+    for (const m of chain(car)) for (const o of m.occ) if (o !== car && o.inLane !== me) return false;
+    // Plats på andra sidan (annars blir bilen stående mitt i korsningen)
+    if (!exitFree(car)) return false;
+    // Bussar i eller på väg in i korsningen har företräde (de följer sina linjer)
+    for (const b of busList) {
+      const dx = n.x - b.pos.x, dz = n.z - b.pos.z, dist = Math.hypot(dx, dz);
+      if (dist < n.clear + 7 && (b.v > 0.3 || b.dwell > 0)) return false;
+      if (dist < 28 && (dx * b.fx + dz * b.fz) / dist > 0.5 && b.v > 0.5 && Math.abs(b.pos.y - car.pos.y) < 4) return false;
+    }
+    const d = endDir(me), rx = -d.fz, rz = d.fx;
+    const patient = car.wait > 4 + (car.id % 9) * 0.4; // någon vinkar fram: bryter dödläge
+    for (const o of n.app) {
+      if (o === car || o.lane === me) continue;
+      if (o.lead < 12) continue; // inte först i sin kö
+      const a = o.lane.e, b = me.e;
+      let yieldTo = false;
+      if (a.ra !== b.ra) yieldTo = a.ra; // rondellens trafik har företräde
+      else if (o.lane.rank !== me.rank) yieldTo = o.lane.rank > me.rank; // huvudled
+      else {
+        // Högerregeln: kommer den andra från höger?
+        const dx = o.pos.x - n.x, dz = o.pos.z - n.z, L = Math.hypot(dx, dz) || 1;
+        yieldTo = (dx * rx + dz * rz) / L > 0.35;
+      }
+      if (yieldTo && !(patient && o.wait > 0.5)) return false;
+    }
+    return true;
+  }
+
+  const P = {}, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(0, 0, 0, 'YXZ'), one = new THREE.Vector3(1, 1, 1);
+  function step(car, dt) {
+    const lane = car.lane, e = lane.e, n = lane.to;
+    let target = VLIM[e.rank];
+    const sStop = stopAt(lane);
+    // Sväng i noden: sakta in
+    if (car.next) {
+      const d = endDir(lane), s2 = startDir(car.next), c = d.fx * s2.fx + d.fz * s2.fz;
+      if (c < 0.8) { const vt = c < -0.5 ? 2.5 : 5.5, dist = Math.max(0, e.len - car.s - 2); target = Math.min(target, Math.sqrt(vt * vt + 2 * 2 * dist)); }
+    } else target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, e.len - car.s - 1)));
+    // Reserverat men inte framme, och utfarten har blivit blockerad: släpp reservationen
+    if (car.held.length && car.lane === car.inLane && car.s < sStop - 0.5 && !exitFree(car)) release(car);
+    // Korsning: stanna vid stopplinjen tills det är fritt
+    if (n.junction && !car.held.includes(n)) {
+      const dist = sStop - car.s;
+      if (dist < Math.max(4, (car.v * car.v) / (2 * 3) + 3)) {
+        if (mayEnter(car)) { for (const m of chain(car)) { m.occ.add(car); car.held.push(m); } car.inLane = lane; car.wait = 0; }
+        else { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); if (car.v < 0.3) car.wait += dt; }
+      }
+    }
+    // Fordon framför: i samma körfält och nästa (efter sträcka), och allt annat i en kon framåt
+    let gap = gapAhead(car.pos, car.fx, car.fz, car, HALF);
+    for (const o of lane.cars || []) if (o !== car && o.s > car.s - 0.01 && !(o.s === car.s && o.id < car.id)) gap = Math.min(gap, o.s - car.s - 2 * HALF);
+    if (car.next) for (const o of car.next.cars || []) if (o !== car) gap = Math.min(gap, e.len - car.s + o.s - 2 * HALF);
+    car.lead = gap;
+    if (gap < 40) target = Math.min(target, Math.sqrt(2 * 3.5 * Math.max(0, gap - 2.6)));
+    if (gap < 1.2) target = 0;
+    car.v = car.v < target ? Math.min(target, car.v + ACC * dt) : Math.max(target, car.v - DEC * 2 * dt);
+    const ds = car.v * dt;
+    car.s += ds;
+    const kb = Math.max(0, 1 - ds / 7) * Math.exp(-dt * 1.5);
+    car.bx *= kb; car.bz *= kb;
+    if (!car.next && car.s > e.len - 2.5) { spawn(car); return; }
+    if (car.s >= e.len) {
+      if (!car.next) { spawn(car); return; }
+      const old = at(lane, e.len, {});
+      car.s -= e.len;
+      car.prev = lane;
+      car.lane = car.next;
+      car.next = chooseNext(car.lane);
+      const nw = at(car.lane, 0, {});
+      car.bx += old.x - nw.x; car.bz += old.z - nw.z; // mjuk övergång mellan körfälten
+    }
+    // Lämnat korsningarna?
+    for (let i = car.held.length - 1; i >= 0; i--) {
+      const m = car.held[i];
+      if (car.lane.to === m || (car.lane.from === m && car.s <= m.clear + HALF)) continue;
+      m.occ.delete(car); car.held.splice(i, 1);
+    }
+  }
+
+  const sys = {
+    group, cars, lanes: lanes.length, nodes: nodes.size, tunnelLanes: lanes.filter((l) => l.e.tu).length,
+    // För bussarna: fritt avstånd + 12 (bussen räknar mitt-till-mitt som mellan två bussar)
+    gapAhead: (pos, fx, fz, self) => {
+      let g = gapAhead(pos, fx, fz, self, 6, 45);
+      // Korsningar framför där bilar är på väg igenom: vänta vid kanten
+      const gx = Math.floor(pos.x / 40), gz = Math.floor(pos.z / 40);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const n of jgrid.get((gx + i) * 100003 + gz + j) || []) {
+        if (!n.occ.size) continue;
+        let moving = false;
+        for (const o of n.occ) if (o.v > 0.8) { moving = true; break; }
+        if (!moving) continue; // stillastående bilar i korsningen väntar själva (t.ex. på bussen)
+        const dx = n.x - pos.x, dz = n.z - pos.z, along = dx * fx + dz * fz;
+        if (along < n.clear + 2 || along > 40 || Math.abs(dz * fx - dx * fz) > 5) continue;
+        g = Math.min(g, along - n.clear - 6 - 1);
+      }
+      return g + 12;
+    },
+    // Antal aktiva bilar (Quest orkar färre)
+    setActive(n) {
+      n = Math.max(0, Math.min(cars.length, n));
+      for (const c of cars.slice(n)) release(c);
+      act = cars.slice(0, n); mesh.count = n;
+    },
+    get active() { return act.length; },
+    update(dt, buses, cam) {
+      camPos = cam || null;
+      placed.clear();
+      rebuild(buses);
+      // två halvsteg vid stora tidssteg
+      const steps = dt > 0.034 ? 2 : 1;
+      for (let k = 0; k < steps; k++) {
+        // Bilar som närmar sig en korsning (för företrädet)
+        for (const n of nodes.values()) if (n.app.length) n.app.length = 0;
+        for (const c of act) if (!c.held.includes(c.lane.to) && c.lane.to.junction && stopAt(c.lane) - c.s < 30) c.lane.to.app.push(c);
+        for (const c of act) step(c, dt / steps);
+      }
+      // Vakthund: bil som stått still länge långt från kameran flyttas (sista utvägen vid dödläge)
+      let moved = 0;
+      for (const c of act) {
+        c.still = c.v < 0.2 ? (c.still || 0) + dt : 0;
+        const dc = cam ? Math.hypot(c.pos.x - cam.x, c.pos.z - cam.z) : 0;
+        if (c.still > 45 && (!cam || dc > 300)) { c.still = 0; spawn(c, cam && [300, 1000]); sys.rescued = (sys.rescued || 0) + 1; }
+        // Långt bort från kameran: flytta närmare (men utom synhåll), några per bildruta
+        else if (cam && dc > 1400 && moved < 6) { spawn(c, [250, 1000]); moved++; }
+      }
+      act.forEach((c, i) => {
+        at(c.lane, c.s, P);
+        c.pos.set(P.x + c.bx, P.y, P.z + c.bz);
+        const yaw = Math.atan2(P.fx, P.fz);
+        let d = yaw - c.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+        c.yaw += d * Math.min(1, dt * 10);
+        c.fx = Math.sin(c.yaw); c.fz = Math.cos(c.yaw);
+        e3.set(0, c.yaw, 0);
+        m4.compose(c.pos, q.setFromEuler(e3), one);
+        mesh.setMatrixAt(i, m4);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+  return sys;
+}

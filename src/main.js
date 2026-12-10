@@ -128,7 +128,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=26';
+const DATA_VERSION = '?v=27';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -386,6 +386,9 @@ renderer.setAnimationLoop((time) => {
   if (tour?.on && active) { tour.stop(); course.message = { text: 'Konstrundan pausad – K för att fortsätta', ttl: 3 }; hudTimer = 0; }
   const auto = city && autopilot.tick(dt, active, course.active || tour?.on || !!bus?.riding);
   bus?.update(dt);
+  // Färre bilar i VR (Quest-processorn)
+  if (city?.traffic) { const want = renderer.xr.isPresenting ? 380 : city.traffic.cars.length; if (city.traffic.active !== want) city.traffic.setActive(want); }
+  city?.traffic?.update(dt, bus?.buses, drone.pos);
   for (const name of bus?.events || []) { course.message = { text: name, ttl: 4 }; hudTimer = 0; }
   if (bus?.riding) {
     if (input.look && !renderer.xr.isPresenting) bus.lookYaw = THREE.MathUtils.clamp((bus.lookYaw || 0) - input.look.dx * 0.0025, -2.6, 2.6);

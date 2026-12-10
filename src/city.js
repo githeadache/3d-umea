@@ -4,6 +4,7 @@ import { buildTrees, buildNearTrees } from './trees.js';
 import { buildBus } from './bus.js';
 import { snowAll } from './season.js';
 import { createMinimap } from './minimap.js';
+import { buildTraffic } from './traffic.js';
 import { buildLamps, buildCars, buildCabs, buildMills, buildPortals, buildFurniture, buildHedges } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
@@ -561,6 +562,9 @@ export async function loadCity(renderer, url, version = '') {
   const art = buildArt(data.art || []);
   group.add(art.group);
   const bus = buildBus(data, { bridgeHeight });
+  const traffic = buildTraffic(data, { bridgeHeight });
+  group.add(traffic.group);
+  bus.obstacleGap = traffic.gapAhead; // bussarna bromsar för bilar framför
   group.add(bus.group);
   const update = (t) => { boats.update(t); mills.update(t); };
   snowAll(group);
@@ -568,7 +572,7 @@ export async function loadCity(renderer, url, version = '') {
 
   return {
     group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setView, tiles: tiles.size, art: data.art || [],
-    nearTrees, bus, minimap, meta: { origin: data.origin, bounds: data.bounds, terrain: { level: data.terrain?.level } }, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
+    nearTrees, bus, traffic, minimap, meta: { origin: data.origin, bounds: data.bounds, terrain: { level: data.terrain?.level } }, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
   };
 }
 

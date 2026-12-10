@@ -214,6 +214,28 @@ bakom varandra med ~4 m lucka.
 **J** (vänster grepp i VR, LB på handkontroll) – åk med närmaste buss på nästa linje. J eller N/B byter
 linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatsen, musen tittar runt och styrning kliver av. **L** visar/döljer linjebanden.
 
+## Biltrafik
+
+`src/traffic.js` låter 650 bilar köra på OSM:s bilvägar (380 i VR). Gång- och cykelvägar och servicevägar
+(parkeringsgångar) ingår inte.
+
+- **Vägnätet:** vägarna byggs ihop till ett nät med korsningar där vägarna delar punkter. Broar har inga
+  sådana punkter, så korsande broar blir inga korsningar. Tunnlar (t.ex. Ålidhemstunneln) ingår, men ritas inte.
+- **Körning:** bilarna håller höger och följer enkelriktning och rondeller. De håller avstånd till bilar
+  och bussar framför och saktar in i svängar.
+- **Korsningar:** en riktning i taget kör in, och bara om det finns plats på andra sidan. Företräde:
+  1. trafiken i en rondell före infarterna
+  2. större väg före mindre (huvudled)
+  3. mellan likvärdiga vägar högerregeln: den som kommer från höger kör först
+- **Dödläge:** om alla väntar på någon till höger vinkar en av dem fram de andra efter några sekunder.
+- **Bussarna:** bilarna lämnar företräde åt bussar som är på väg in i en korsning. Bussarna bromsar för
+  bilar framför sig och för bilar som är på väg genom en korsning.
+- **Fördelning:** trafiken följer med dit du är. Bilar långt bort flyttas till en ring 250–1000 m runt dig,
+  utom synhåll. En bil som stått still länge flyttas på samma sätt (sista utväg vid låsning).
+
+Testkörning, 300 s med 650 bilar: inga bilar längre än en minut stilla, och några enstaka korta överlapp
+där OSM-vägar korsar varandra utan gemensam punkt.
+
 ## Autopilot
 
 Styr du inte på 10 sekunder tar autopiloten över och flyger en åtta på ~85 m höjd: en ögla över centrum och
@@ -294,6 +316,7 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 - `src/buildings.js` – hus, takformer, fönster-shader, kollision
 - `src/trees.js` – instansierade träd
 - `src/bus.js` – busslinjer, hållplatser, bussar och bussåkning
+- `src/traffic.js` – biltrafik (vägnät, högerregeln, köer)
 - `src/minimap.js` – rund minikarta
 - `src/export.js` – export av 3D-kartan som glTF
 - `src/geo.js` – koordinater (lokala ↔ lat/lon ↔ SWEREF 99 TM)

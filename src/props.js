@@ -49,17 +49,21 @@ export function buildLamps(flat) {
   return { meshes: [lampMesh, glowMesh], count: n, tris: n * (triCount(geo) + triCount(glow)) };
 }
 
-const CAR_COLORS = ['#e9e9e6', '#1d1f22', '#a9adb2', '#5d6166', '#8e1c1c', '#1f3d6b', '#2b4a3a', '#c9c3b5', '#3a5f8f'];
+export const CAR_COLORS = ['#e9e9e6', '#1d1f22', '#a9adb2', '#5d6166', '#8e1c1c', '#1f3d6b', '#2b4a3a', '#c9c3b5', '#3a5f8f'];
 
-export function buildCars(flat) {
-  const n = flat.length / 4;
-  if (!n) return { meshes: [], count: 0, tris: 0 };
-  // Kaross + kupé (tonade rutor), längd längs z
-  const geo = merge([
+// Kaross + kupé (tonade rutor), längd längs z (fronten mot +z)
+export function carGeometry() {
+  return merge([
     paint(new THREE.BoxGeometry(1.75, 0.8, 4.3).translate(0, 0.52, 0), '#ffffff'),
     paint(new THREE.BoxGeometry(1.55, 0.6, 2.3).translate(0, 1.22, -0.15), '#ffffff'),
     paint(new THREE.BoxGeometry(1.6, 0.42, 2.38).translate(0, 1.22, -0.15), '#22282e'),
   ]);
+}
+
+export function buildCars(flat) {
+  const n = flat.length / 4;
+  if (!n) return { meshes: [], count: 0, tris: 0 };
+  const geo = carGeometry();
   const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), n);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   const c = new THREE.Color();

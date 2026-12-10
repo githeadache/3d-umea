@@ -10,7 +10,7 @@ const STEP = 2, LANE = 1.7, BUS_LEN = 12, VMAX = 11, PER_LINE = 2;
 const gy = (x, z) => Math.max(0, groundAt(x, z));
 
 // ---------- Banor ----------
-function resample(flat, step) {
+export function resample(flat, step) {
   const raw = [];
   for (let i = 0; i < flat.length; i += 2) raw.push([flat[i], flat[i + 1]]);
   const pts = [raw[0]];
@@ -27,7 +27,7 @@ function resample(flat, step) {
   return pts;
 }
 // Normaler (höger om färdriktningen), utjämnade så att hörn inte blir hackiga
-function normals(pts) {
+export function normals(pts) {
   const n = pts.length, N = [];
   for (let i = 0; i < n; i++) {
     const a = pts[Math.max(0, i - 2)], b = pts[Math.min(n - 1, i + 2)];
@@ -37,7 +37,7 @@ function normals(pts) {
   return N;
 }
 // Höjd: brobana om punkten ligger på en bro, annars marken
-function heightFn(roads, bridgeHeight) {
+export function heightFn(roads, bridgeHeight) {
   const bridges = roads.filter((r) => r.b && r.p.length > 1).map((r) => {
     let total = 0; const acc = [0];
     for (let i = 1; i < r.p.length; i++) { total += Math.hypot(r.p[i][0] - r.p[i - 1][0], r.p[i][1] - r.p[i - 1][1]); acc.push(total); }
@@ -352,7 +352,8 @@ export function buildBus(data, { bridgeHeight }) {
     const dStop = st ? st.s - b.s : tr.len - b.s + 30;
     let target = Math.min(speedLimit(tr, b.s), Math.sqrt(2 * 1.1 * Math.max(0, dStop - 0.5)));
     // Kö: håll 4 m lucka till bussen framför
-    const gap = gapAhead(b, tr, bi);
+    // Bussar framför på samma bana, och bilar (trafiken) framför i körfältet
+    const gap = Math.min(gapAhead(b, tr, bi), sys.obstacleGap ? sys.obstacleGap(b.pos, Math.sin(b.yaw), Math.cos(b.yaw), b) : Infinity);
     if (gap < 80) target = Math.min(target, Math.sqrt(2 * 2.0 * Math.max(0, gap - BUS_LEN - 4)));
     b.v = b.v < target ? Math.min(target, b.v + 1.2 * dt) : Math.max(target, b.v - 2.2 * dt);
     if (st && dStop < 1.2 && b.v < 0.6) { b.dwell = 9; b.next++; b.v = 0; return st.name; }
