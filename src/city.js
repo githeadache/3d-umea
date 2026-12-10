@@ -331,6 +331,16 @@ function buildLines(data) {
       if (r.w >= 8 && r.k !== 'pedestrian') dashed(marks, pts, white);
     }
   }
+  // Övergångsställen: zebrarandor i vägens riktning, 0,5 m breda och 2,5 m långa
+  const xs = data.crossings || [];
+  for (let i = 0; i < xs.length; i += 5) {
+    const x = xs[i], z = xs[i + 1], a = xs[i + 3] / 100, w = xs[i + 4] / 10;
+    const dx = Math.cos(a), dz = Math.sin(a), nx = -dz, nz = dx;
+    for (let k = -w / 2 + 0.55; k <= w / 2 - 0.5; k += 1.1) {
+      const px = x + nx * k, pz = z + nz * k;
+      pushRibbon(marks, [[px - dx * 1.25, pz - dz * 1.25], [px + dx * 1.25, pz + dz * 1.25]], 0.5, (t, p) => gy(p[0], p[1]) + Y.road, white);
+    }
+  }
   for (const r of data.rail) {
     if (r.b) { const hAt = bridgeHeight(r.p, 9); pushRibbon(bridge, densify(r.p, 8), 5, (t) => hAt(t), rail, 1.5); pillarsAlong(r.p, hAt, pillars); }
     else pushRibbon(railG, densify(r.p, 10), 3.5, drape(Y.rail), rail);

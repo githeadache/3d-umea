@@ -234,7 +234,17 @@ linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatse
   med 3 s gult och 2 s allrött emellan. Bilar stannar på rött, och på gult om de hinner. Mötande som kör rakt
   fram eller svänger höger kör samtidigt; den som svänger vänster väjer för mötande. Bussarna stannar också
   på rött. Varje infart har en stolpe med signal vid stopplinjen. Övergångsställen med signal mitt på en
-  sträcka (utan korsning) styr ingenting än.
+  sträcka har egen signal (bilarna 24 s grönt, de gående 8 s).
+- **Gångtrafikanter:** 327 av OSM:s 340 övergångsställen på bilvägar har gående (zebra ritas på alla).
+  De går längs trottoaren fram till kantstenen, väntar och går över. Vid obevakade övergångsställen
+  väntar bilarna för den som står och ska gå (om bilen hinner stanna mjukt), och den gående kliver
+  bara ut när ingen bil står på övergångsstället eller inte hinner stanna. Vid signal går de på grönt:
+  i en ljuskorsning när vägen de korsar har rött. På esplanaderna går de över båda körbanorna i följd.
+  Upp till 260 gående inom 450 m från kameran (140 i VR). Bilarna kör inte ut på ett övergångsställe
+  om kön på andra sidan inte räcker fram. Bussarna stannar också för gående och rött.
+- **Inga stockningar:** en bil eller buss som stått still mer än 10 s utan rött, gående eller väntan
+  vid en korsning kryper sakta fram i kön. En buss som stått still länge väntar inte heller på bilar
+  som själva står stilla i en korsning.
 - **Bussarna:** bilarna lämnar företräde åt bussar som är på väg in i en korsning. Bussarna bromsar för
   bilar framför sig och för bilar som är på väg genom en korsning.
 - **Fördelning:** trafiken följer med dit du är. Bilar långt bort flyttas till en ring 250–1000 m runt dig,

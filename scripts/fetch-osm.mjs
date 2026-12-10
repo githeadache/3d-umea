@@ -366,6 +366,14 @@ if (!sraw) {
   await writeFile(SCACHE, sraw);
 }
 const signalEls = JSON.parse(sraw).elements;
+// Övergångsställen (noder på vägarna)
+const XCACHE = new URL('./.cache/crossings.json', import.meta.url);
+let xraw = process.argv.includes('--refresh') ? null : await readFile(XCACHE, 'utf8').catch(() => null);
+if (!xraw) {
+  xraw = await fetchOverpass(`[out:json][timeout:60];node["highway"="crossing"](${bb});out;`);
+  await writeFile(XCACHE, xraw);
+}
+const crossEls = JSON.parse(xraw).elements;
 console.log('Element:', data.elements.length);
 
 const ringsOf = (el) => {
@@ -935,6 +943,21 @@ for (const b of out.buildings) {
   for (const g of out.green) if (g.r.some((p) => Math.abs(p[0]) < RAD && Math.abs(p[1]) < RAD)) fill(open(g.r), 2);
   for (const w of out.water) if (w.r.some((p) => Math.abs(p[0]) < RAD && Math.abs(p[1]) < RAD)) fill(open(w.r), 2);
   for (const p of out.paved) if (p.r.some((q) => Math.abs(q[0]) < RAD && Math.abs(q[1]) < RAD)) fill(open(p.r), 2);
+  // Körbanor: ingen stenläggning ovanpå vägen (skiktet ritas efter vägarna)
+  for (const r of out.roads) {
+    if (r.b || r.w < 4 || ['pedestrian', 'footway', 'path', 'cycleway', 'steps', 'track'].includes(r.k)) continue;
+    const h = r.w / 2;
+    for (let s = 1; s < r.p.length; s++) {
+      const a = r.p[s - 1], b = r.p[s];
+      if (Math.abs(a[0]) > RAD + 20 && Math.abs(b[0]) > RAD + 20) continue;
+      const [i0, j0] = cell(Math.min(a[0], b[0]) - h, Math.min(a[1], b[1]) - h), [i1, j1] = cell(Math.max(a[0], b[0]) + h, Math.max(a[1], b[1]) + h);
+      const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+      for (let j = Math.max(0, j0); j <= Math.min(n - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(n - 1, i1); i++) {
+        const x = -RAD + (i + 0.5) * C, z = -RAD + (j + 0.5) * C, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+        if (!occ[j * n + i] && Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < h - 0.3) occ[j * n + i] = 3;
+      }
+    }
+  }
   // avstånd (i celler) till närmaste hus i stadskärnan, upp till 15 (30 m)
   const dist = new Uint8Array(n * n).fill(99);
   // bara hus i stadskärnan får trottoar runt sig
@@ -1328,6 +1351,29 @@ for (const e of signalEls) {
   const [x, z] = proj(e);
   if (x < LIM.x0 || x > LIM.x1 || z < LIM.z0 || z > LIM.z1) continue;
   out.signals.push(x, z, e.tags?.highway === 'traffic_signals' ? 0 : 1);
+}
+// Övergångsställen på bilvägar: [x, z, typ, vägens riktning*100, vägbredd*10] platt;
+// typ 0 = obevakat (zebra), 1 = med signal. Omarkerade tas inte med.
+{
+  const CAR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street',
+    'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
+  const at = new Map();
+  for (const r of out.roads) if (CAR.has(r.k) && !r.b) r.p.forEach((p, i) => at.set(p[0] + ',' + p[1], { r, i }));
+  out.crossings = [];
+  const seen = new Set();
+  const els = [...crossEls, ...signalEls.filter((e) => e.tags?.crossing)];
+  for (const e of els) {
+    if (e.type !== 'node' || seen.has(e.id)) continue;
+    seen.add(e.id);
+    const t = e.tags || {};
+    if (t.crossing === 'unmarked' || t.crossing === 'no' || t['crossing:markings'] === 'no') continue;
+    const [x, z] = proj(e), hit = at.get(x + ',' + z);
+    if (!hit) continue;
+    const { r, i } = hit, a = r.p[Math.max(0, i - 1)], b = r.p[Math.min(r.p.length - 1, i + 1)];
+    const sig = t.crossing === 'traffic_signals' || t['crossing:signals'] === 'yes' || t.highway === 'traffic_signals' ? 1 : 0;
+    out.crossings.push(x, z, sig, Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) * 100), Math.round(r.w * 10));
+  }
+  console.log(`Övergångsställen på bilvägar: ${out.crossings.length / 5} (med signal ${out.crossings.filter((v, i) => i % 5 === 2 && v === 1).length})`);
 }
 console.log(`Trafiksignaler: ${out.signals.length / 3} (varav övergångsställen ${out.signals.filter((v, i) => i % 3 === 2 && v === 1).length})`);
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });

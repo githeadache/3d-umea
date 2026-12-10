@@ -158,8 +158,12 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   // Fas för en färdriktning: 0 = längs huvudvägen, 1 = tvärs
   const phaseOf = (c, fx, fz) => (Math.abs(fx * c.ax + fz * c.az) > 0.707 ? 0 : 1);
   // Ljuset: 0 grönt, 1 gult, 2 rött
-  const light = (c, ph) => {
-    const t = (T + c.off) % CYC, s = ph ? G0 + YEL + ALLRED : 0, g = ph ? G1 : G0;
+  // Övergångsställe med egen signal mitt på en sträcka: bilarna 24 s grönt, 3 s gult, sedan rött;
+  // de gående har grönt 29–37 s
+  const MID = 42, MID_WALK = [29, 37];
+  const light = (c, ph, ahead = 0) => {
+    if (c.mid) { const t = (T + ahead + c.off) % MID; return t < 24 ? 0 : t < 27 ? 1 : 2; }
+    const t = (T + ahead + c.off) % CYC, s = ph ? G0 + YEL + ALLRED : 0, g = ph ? G1 : G0;
     return t >= s && t < s + g ? 0 : t >= s + g && t < s + g + YEL ? 1 : 2;
   };
   // Läge i ett körfält: s = meter från körfältets början (i färdriktningen)
@@ -185,6 +189,69 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   const isLeft = (lane, next) => { if (!next) return false; const s = startDir(next); return lane.dx * s.fz - lane.dz * s.fx < -0.35 && lane.dx * s.fx + lane.dz * s.fz > -0.8; };
   // Mötande trafik i samma fas som inte korsar varandras väg (båda rakt fram/höger)
   const opposite = (a, b) => a.dx * b.dx + a.dz * b.dz < -0.5;
+
+  // ---------- Övergångsställen ----------
+  // Läge på en kant: u = meter längs kanten, lat = meter åt höger (i kantens riktning)
+  const ep = (e, u, lat, o) => {
+    u = Math.max(0, Math.min(e.len, u));
+    let lo = 0, hi = e.cum.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (e.cum[m] <= u) lo = m; else hi = m; }
+    const t = (u - e.cum[lo]) / ((e.cum[hi] - e.cum[lo]) || 1), a = e.pts[lo], b = e.pts[hi], na = e.N[lo], nb = e.N[hi], y = edgeY(e);
+    o.x = a[0] + (b[0] - a[0]) * t + (na[0] + (nb[0] - na[0]) * t) * lat;
+    o.z = a[1] + (b[1] - a[1]) * t + (na[1] + (nb[1] - na[1]) * t) * lat;
+    o.y = y[lo] + (y[hi] - y[lo]) * t;
+    return o;
+  };
+  const egrid = new Map();
+  for (const e of edges) {
+    if (e.tu) continue;
+    e.pts.forEach((p, i) => { const k = Math.floor(p[0] / 8) * 100003 + Math.floor(p[1] / 8); if (!egrid.has(k)) egrid.set(k, []); egrid.get(k).push([e, i]); });
+  }
+  for (const l of lanes) (l.e.lanes ||= []).push(l);
+  const crossings = [], xgrid = new Map(), xd = data.crossings || [];
+  for (let i = 0; i < xd.length; i += 5) {
+    const x = xd[i], z = xd[i + 1];
+    let best = null, bd = 2.5;
+    const gx = Math.floor(x / 8), gz = Math.floor(z / 8);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [e, k] of egrid.get((gx + a) * 100003 + gz + b) || []) {
+      const d = Math.hypot(e.pts[k][0] - x, e.pts[k][1] - z);
+      if (d < bd) { bd = d; best = [e, k]; }
+    }
+    if (!best) continue;
+    const [e, k] = best, u = e.cum[k];
+    // Inte mitt i en korsning, och inte två på samma ställe
+    if (u < 2 || u > e.len - 2) continue;
+    if (crossings.some((c) => c.e === e && Math.abs(c.u - u) < 6)) continue;
+    const c = { e, u, x: e.pts[k][0], z: e.pts[k][1], hw: 1.5, rw: e.w / 2, sig: xd[i + 2] === 1, ctrl: null, ph: 0, on: 0, waiting: 0, next: 0 };
+    if (c.sig) {
+      // Signal i en ljusreglerad korsning intill (kanten börjar eller slutar där), annars en egen signal
+      const n = [e.a, e.b].find((m) => m.ctrl && Math.hypot(m.x - c.x, m.z - c.z) < 30);
+      if (n) { c.ctrl = n.ctrl; const a = e.pts[Math.max(0, k - 1)], b = e.pts[Math.min(e.pts.length - 1, k + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; c.ph = phaseOf(n.ctrl, (b[0] - a[0]) / L, (b[1] - a[1]) / L); }
+      else c.ctrl = { mid: true, off: (crossings.length * 11.7) % MID };
+    }
+    crossings.push(c);
+    for (const l of e.lanes || []) (l.cross ||= []).push({ c, s: l.dir > 0 ? u : e.len - u });
+    const key = Math.floor(c.x / 40) * 100003 + Math.floor(c.z / 40);
+    if (!xgrid.has(key)) xgrid.set(key, []);
+    xgrid.get(key).push(c);
+  }
+  for (const l of lanes) if (l.cross) l.cross.sort((a, b) => a.s - b.s);
+  // Får de gående gå? Egen signal: gångfasen. I en ljuskorsning: när vägen de korsar har rött och den
+  // korsande riktningen har grönt minst 4 s till.
+  const walk = (c) => {
+    if (!c.ctrl) return true;
+    if (c.ctrl.mid) { const t = (T + c.ctrl.off) % MID; return t >= MID_WALK[0] && t < MID_WALK[1] - 3; }
+    return light(c.ctrl, c.ph) === 2 && light(c.ctrl, 1 - c.ph) === 0 && light(c.ctrl, 1 - c.ph, 4) === 0;
+  };
+  // Måste bilen stanna vid övergångsstället? (dist = avstånd från bilens front till stopplinjen)
+  const crossBlocked = (c, v, dist) => {
+    if (c.on > 0) return true;
+    if (c.ctrl?.mid) { const st = light(c.ctrl, 0); if (st === 2 || (st === 1 && (v * v) / (2 * DEC) < dist + 0.5)) return true; }
+    // Obevakat: väj för den som står och ska gå över, om bilen hinner stanna mjukt
+    // (inte om ett fordon står på övergångsstället: då kan ingen gå ändå)
+    if (!c.ctrl && c.waiting > 0 && T - (c.occVeh || -9) > 0.5 && (v * v) / (2 * 2.5) < dist + 0.5) return true;
+    return false;
+  };
 
   const rnd = (() => { let s = 12345; return () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); })();
   function chooseNext(lane) {
@@ -253,6 +320,12 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     const p = at(l, stopAt(l), {}), sh = l.e.w / 2 + 0.7 - (l.e.o ? 0 : l.e.off);
     heads.push({ c, ph: l.phase, x: p.x - p.fz * sh, y: p.y, z: p.z + p.fx * sh, yaw: Math.atan2(-p.fx, -p.fz), st: -1 });
   }
+  // Övergångsställen med egen signal: en stolpe per körriktning före övergångsstället
+  for (const c of crossings) if (c.ctrl?.mid) for (const l of c.e.lanes || []) {
+    const x = l.cross.find((q) => q.c === c);
+    const p = at(l, Math.max(0, x.s - c.hw - 0.8), {}), sh = c.e.w / 2 + 0.7 - (c.e.o ? 0 : c.e.off);
+    heads.push({ c: c.ctrl, ph: 0, x: p.x - p.fz * sh, y: p.y, z: p.z + p.fx * sh, yaw: Math.atan2(-p.fx, -p.fz), st: -1 });
+  }
   const sigGroup = new THREE.Group();
   sigGroup.name = 'trafikljus';
   group.add(sigGroup);
@@ -270,6 +343,171 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), vp = new THREE.Vector3(), one0 = new THREE.Vector3(1, 1, 1);
     heads.forEach((h, i) => { mm.compose(vp.set(h.x, h.y, h.z), qq.setFromAxisAngle(up, h.yaw), one0); for (const m of parts) m.setMatrixAt(i, mm); });
     for (const m of parts) { m.frustumCulled = false; sigGroup.add(m); }
+  }
+  // ---------- Gångtrafikanter ----------
+  // Går längs trottoaren fram till kantstenen, väntar tills det är grönt eller fritt, går över och vidare.
+  const PMAX = 260;
+  let pedMax = PMAX;
+  const freeSlots = [];
+  for (let i = PMAX - 1; i >= 0; i--) freeSlots.push(i);
+  const peds = [];
+  const pedGroup = new THREE.Group();
+  pedGroup.name = 'gående';
+  group.add(pedGroup);
+  const lambertV = () => new THREE.MeshLambertMaterial();
+  const PART = {
+    torso: new THREE.BoxGeometry(0.38, 0.6, 0.22).translate(0, 1.18, 0),
+    head: new THREE.SphereGeometry(0.115, 10, 7).translate(0, 1.63, 0),
+    leg: new THREE.BoxGeometry(0.14, 0.86, 0.16).translate(0, -0.43, 0),
+    arm: new THREE.BoxGeometry(0.09, 0.58, 0.1).translate(0, -0.29, 0),
+  };
+  const pm = {};
+  for (const [k, geo, n] of [['torso', PART.torso], ['head', PART.head], ['legL', PART.leg], ['legR', PART.leg], ['armL', PART.arm], ['armR', PART.arm]]) {
+    const m = new THREE.InstancedMesh(geo, lambertV(), PMAX);
+    m.frustumCulled = false;
+    for (let i = 0; i < PMAX; i++) m.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    pm[k] = m; pedGroup.add(m);
+  }
+  const JACKET = ['#2b3a55', '#7a1f2b', '#2f4f3a', '#3b3b3f', '#b8862b', '#5a6a7e', '#1d1d22', '#8c3c1c', '#c9c2b4', '#4d2d5a', '#2e6f8e', '#a13d3d'];
+  const TROUSERS = ['#1f2533', '#2a2a2e', '#3a3f4a', '#4a3b2d', '#23324a'];
+  const SKIN = ['#f1c9a5', '#e0ac85', '#c68b62', '#8d5a3c', '#5e3a26'];
+  for (let i = 0; i < PMAX; i++) {
+    const j = col.set(JACKET[(i * 7) % JACKET.length]);
+    pm.torso.setColorAt(i, j); pm.armL.setColorAt(i, j); pm.armR.setColorAt(i, j);
+    const tr = col.set(TROUSERS[(i * 3) % TROUSERS.length]);
+    pm.legL.setColorAt(i, tr); pm.legR.setColorAt(i, tr);
+    pm.head.setColorAt(i, col.set(SKIN[(i * 5) % SKIN.length]));
+  }
+  // Är det säkert att kliva ut? Inget fordon på övergångsstället och inget som inte hinner stanna.
+  const PP = {}, PQ = {};
+  function safeToStep(c) {
+    const a = ep(c.e, c.u - 1, 0, PP), b = ep(c.e, c.u + 1, 0, PQ), L = Math.hypot(b.x - a.x, b.z - a.z) || 1, rx = (b.x - a.x) / L, rz = (b.z - a.z) / L;
+    const gx = Math.floor(c.x / CELL), gz = Math.floor(c.z / CELL);
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const o of hash.get((gx + i) * 100003 + gz + j) || []) {
+      const dx = o.pos.x - c.x, dz = o.pos.z - c.z, da = dx * rx + dz * rz, dl = dz * rx - dx * rz;
+      if (Math.abs(dl) > c.rw + 1.5 && Math.abs(da) > c.hw + o.half) continue;
+      if (Math.abs(da) < c.hw + o.half + 0.5 && Math.abs(dl) < c.rw + 2) { c.occVeh = T; return false; } // står eller kör på övergångsstället
+      const toward = (o.fx * rx + o.fz * rz) * -Math.sign(da);
+      if (toward < 0.3 || o.v < 0.5) continue;
+      const d = Math.abs(da) - c.hw - o.half;
+      if ((o.v * o.v) / (2 * 3) + 1.5 > d) return false;
+    }
+    return true;
+  }
+  // Vägen bredvid: ligger punkten på en annan bilväg? (t.ex. andra körbanan på en esplanad)
+  const onOtherRoad = (x, z, e0) => {
+    const gx = Math.floor(x / 8), gz = Math.floor(z / 8);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [e, k] of egrid.get((gx + a) * 100003 + gz + b) || []) {
+      if (e === e0) continue;
+      if (Math.hypot(e.pts[k][0] - x, e.pts[k][1] - z) < e.w / 2 + 0.9) return e;
+    }
+    return null;
+  };
+  // Varje sida av ett övergångsställe: fri trottoar, eller länk till övergångsstället över vägen bredvid
+  for (const c of crossings) {
+    c.side = {};
+    for (const s of [1, -1]) {
+      const m = ep(c.e, c.u, s * (c.rw + 0.8), {}), e2 = onOtherRoad(m.x, m.z, c.e);
+      if (!e2) { c.side[s] = { ok: true }; continue; }
+      const b = crossings.find((o) => o.e === e2 && Math.hypot(o.x - m.x, o.z - m.z) < 12);
+      c.side[s] = b ? { link: b } : null;
+    }
+    c.peds = !!(c.side[1] && c.side[-1] && (c.side[1].ok || c.side[-1].ok));
+  }
+  // Trottoaren från kantstenen och bort från närmaste korsning (punkter var 3:e meter, slutar före andra vägar)
+  function sidewalk(c, s, len) {
+    const dirA = c.u < c.e.len / 2 ? 1 : -1, room = (dirA > 0 ? c.e.len - c.u : c.u) - 8, lat = s * (c.rw + 1.5 + rnd() * 0.7);
+    const L = Math.max(2, Math.min(len, room)), pts = [];
+    for (let l = 0; l <= L; l += 3) {
+      const p = ep(c.e, c.u + dirA * Math.max(l, 1.2), lat, {});
+      if (l > 0 && onOtherRoad(p.x, p.z, c.e)) break;
+      pts.push({ x: p.x, y: p.y + 0.1, z: p.z, cross: null });
+    }
+    return pts;
+  }
+  // Över ett övergångsställe från sida s: kantsten, kantsten
+  const curbs = (c, s, j) => {
+    const a = ep(c.e, c.u + j, s * (c.rw + 0.4), {}), b = ep(c.e, c.u + j, -s * (c.rw + 0.4), {});
+    return [{ x: a.x, y: a.y + 0.1, z: a.z, cross: c }, { x: b.x, y: b.y + 0.1, z: b.z, cross: null }];
+  };
+  function spawnPed(c) {
+    if (!c.peds || !freeSlots.length) return;
+    let s = rnd() < 0.5 ? 1 : -1;
+    if (!c.side[s].ok) s = -s;
+    const j = (rnd() - 0.5) * 0.9;
+    const path = sidewalk(c, s, 6 + rnd() * 10).reverse();
+    path.push(...curbs(c, s, j));
+    let last = c, ls = -s;
+    const lk = c.side[-s].link;
+    if (lk) {
+      // Vidare över nästa körbana: den sida av den som vetter mot oss
+      const sb = lk.side[1]?.link === c ? 1 : lk.side[-1]?.link === c ? -1 : null;
+      if (sb == null || !lk.side[-sb]?.ok) return;
+      path.push(...curbs(lk, sb, (rnd() - 0.5) * 0.9));
+      last = lk; ls = -sb;
+    }
+    path.push(...sidewalk(last, ls, 6 + rnd() * 10));
+    peds.push({ slot: freeSlots.pop(), path, seg: 0, t: 0, v: 1.15 + rnd() * 0.45, st: 0, wait: 0, ph: rnd() * 6, sc: 0.93 + rnd() * 0.12, x: path[0].x, y: path[0].y, z: path[0].z, yaw: 0, on: null });
+  }
+  const VS = new THREE.Vector3(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0), MB = new THREE.Matrix4(), ML = new THREE.Matrix4(), MT = new THREE.Matrix4(), MR = new THREE.Matrix4(), MS = new THREE.Matrix4();
+  function removePed(i) {
+    const p = peds[i];
+    if (p.on) p.on.on--;
+    for (const m of Object.values(pm)) m.setMatrixAt(p.slot, ZERO);
+    freeSlots.push(p.slot);
+    peds.splice(i, 1);
+  }
+  function updatePeds(dt, cam) {
+    for (const c of crossings) c.waiting = 0;
+    // Nya gående vid övergångsställen nära kameran (tätare i centrum)
+    if (cam) for (const c of crossings) {
+      if (!c.peds) continue;
+      const d = Math.hypot(c.x - cam.x, c.z - cam.z);
+      if (d > 450) { c.next = 0; continue; }
+      const iv = Math.hypot(c.x, c.z) < 1500 ? 9 : 18;
+      if (!c.next) c.next = T + rnd() * iv;
+      if (T >= c.next) { c.next = T + iv * (0.5 + rnd()); if (peds.length < pedMax) spawnPed(c); }
+    }
+    for (const p of peds) if (p.st === 1) p.path[p.seg].cross.waiting++;
+    for (let i = peds.length - 1; i >= 0; i--) {
+      const p = peds[i];
+      let A = p.path[p.seg], B = p.path[p.seg + 1];
+      if (!B) { removePed(i); continue; }
+      let moving = true;
+      if (A.cross && p.st !== 2) {
+        // Vid kantstenen: vänta på grönt (eller lucka), titta en stund
+        if (p.st !== 1) { p.st = 1; p.wait = 0; }
+        p.wait += dt;
+        moving = false;
+        if (p.wait > 0.8 && walk(A.cross) && safeToStep(A.cross)) { p.st = 2; p.on = A.cross; A.cross.on++; moving = true; }
+      }
+      if (moving) {
+        p.t += p.v * dt * (p.on && p.on.ctrl && !walk(p.on) ? 1.35 : 1); // skyndar sig när det slår om
+        const segL = Math.hypot(B.x - A.x, B.z - A.z) || 0.01;
+        if (p.t >= segL) {
+          p.t -= segL; p.seg++;
+          if (p.on) { p.on.on--; p.on = null; }
+          p.st = 0;
+          A = p.path[p.seg]; B = p.path[p.seg + 1];
+          if (!B) { removePed(i); continue; }
+          if (A.cross) p.t = 0;
+        }
+      }
+      const segL = Math.hypot(B.x - A.x, B.z - A.z) || 0.01, f = Math.min(1, p.t / segL);
+      p.x = A.x + (B.x - A.x) * f; p.y = A.y + (B.y - A.y) * f - (p.st === 2 ? 0.08 : 0); p.z = A.z + (B.z - A.z) * f;
+      const hx = B.x - A.x, hz = B.z - A.z;
+      if (hx * hx + hz * hz > 0.01) { const yw = Math.atan2(hx, hz); let d = yw - p.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); p.yaw += d * Math.min(1, dt * 8); }
+      if (cam && Math.hypot(p.x - cam.x, p.z - cam.z) > 650) { removePed(i); continue; }
+      if (moving) p.ph += dt * p.v * 4.4;
+      const sw = moving ? Math.sin(p.ph) * 0.42 : 0, bob = moving ? Math.abs(Math.cos(p.ph)) * 0.03 : 0;
+      MB.makeRotationY(p.yaw).scale(VS.set(p.sc, p.sc, p.sc)).setPosition(p.x, p.y + bob, p.z);
+      const k = p.slot;
+      pm.torso.setMatrixAt(k, MB); pm.head.setMatrixAt(k, MB);
+      const limb = (mesh, x, y, ang) => { MT.makeTranslation(x, y, 0); MR.makeRotationX(ang); MS.multiplyMatrices(MT, MR); ML.multiplyMatrices(MB, MS); mesh.setMatrixAt(k, ML); };
+      limb(pm.legL, -0.1, 0.88, sw); limb(pm.legR, 0.1, 0.88, -sw);
+      limb(pm.armL, -0.24, 1.46, -sw * 0.8); limb(pm.armR, 0.24, 1.46, sw * 0.8);
+    }
+    for (const m of Object.values(pm)) m.instanceMatrix.needsUpdate = true;
   }
   // Färg per lampa: [röd, gul, grön] tänd/släckt
   const LAMP = [[0xff2a1a, 0x3a0d0a], [0xffb000, 0x3a2a08], [0x30ff60, 0x0a3014]];
@@ -393,6 +631,7 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   function step(car, dt) {
     const lane = car.lane, e = lane.e, n = lane.to;
     let target = VLIM[e.rank];
+    car.redStop = false; car.jwait = false;
     const sStop = stopAt(lane);
     // Sväng i noden: sakta in
     if (car.next) {
@@ -407,12 +646,28 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
       // Rött, eller gult och bilen hinner stanna
       let stop = false;
       if (n.ctrl) { const st = light(n.ctrl, lane.phase); stop = st === 2 || (st === 1 && (car.v * car.v) / (2 * DEC) < dist + 0.5); }
-      if (stop && dist < (car.v * car.v) / (2 * 2.5) + 6) { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); if (car.v < 0.3) car.wait = 0; }
+      if (stop && dist < (car.v * car.v) / (2 * 2.5) + 6) { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); car.redStop = true; if (car.v < 0.3) car.wait = 0; }
       else if (dist < Math.max(4, (car.v * car.v) / (2 * 3) + 3)) {
         if (mayEnter(car)) { for (const m of chain(car)) { m.occ.add(car); car.held.push(m); } car.inLane = lane; car.left = isLeft(lane, car.next); car.wait = 0; }
-        else { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); if (car.v < 0.3) car.wait += dt; }
+        else { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); car.jwait = true; if (car.v < 0.3) car.wait += dt; }
       }
     }
+    // Övergångsställen framför (i körfältet och nästa): stanna för gående och för rött
+    car.xstop = false;
+    const crossCheck = (list, base) => {
+      for (const x of list || []) {
+        const dist = base + x.s - x.c.hw - HALF - 1.0 - car.s;
+        if (dist < -0.2) continue;
+        if (dist > 40) return true;
+        // Kön på andra sidan räcker inte fram: stanna före i stället för på övergångsstället
+        let full = false;
+        if (!base) for (const o of lane.cars || []) if (o !== car && o.s > car.s && o.v < 1.5 && o.s - HALF < x.s + x.c.hw + 2 * HALF + 0.8) { full = true; break; }
+        if (full || crossBlocked(x.c, car.v, dist)) { target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, dist - 0.3))); car.xstop = true; if (car.v < 0.3) car.wait = 0; }
+        return true;
+      }
+      return false;
+    };
+    if (!crossCheck(lane.cross, 0) && car.next) crossCheck(car.next.cross, e.len);
     // Fordon framför: i samma körfält och nästa (efter sträcka), och allt annat i en kon framåt
     let gap = gapAhead(car.pos, car.fx, car.fz, car, HALF);
     for (const o of lane.cars || []) if (o !== car && o.s > car.s - 0.01 && !(o.s === car.s && o.id < car.id)) gap = Math.min(gap, o.s - car.s - 2 * HALF);
@@ -420,6 +675,8 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     car.lead = gap;
     if (gap < 40) target = Math.min(target, Math.sqrt(2 * 3.5 * Math.max(0, gap - 2.6)));
     if (gap < 1.2) target = 0;
+    // Stått still mer än 10 s utan rött, gående eller väntan vid korsning: kryp fram i kön
+    else if (car.still > 10 && gap > 1.6 && !car.redStop && !car.xstop && !car.jwait && !car.held.length && sStop - car.s > 3) target = Math.max(target, 0.8);
     car.v = car.v < target ? Math.min(target, car.v + ACC * dt) : Math.max(target, car.v - DEC * 2 * dt);
     const ds = car.v * dt;
     car.s += ds;
@@ -445,11 +702,24 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   }
 
   const sys = {
-    group, cars, lanes: lanes.length, nodes: nodes.size, tunnelLanes: lanes.filter((l) => l.e.tu).length, signals: ctrls.length, signalNodes: sigNodes.size, signalHeads: heads.length,
+    group, cars, lanes: lanes.length, nodes: nodes.size, tunnelLanes: lanes.filter((l) => l.e.tu).length, signals: ctrls.length, signalNodes: sigNodes.size, signalHeads: heads.length, crossings, peds,
     light: (c, ph) => light(c, ph), ctrls,
     // För bussarna: fritt avstånd + 12 (bussen räknar mitt-till-mitt som mellan två bussar)
     gapAhead: (pos, fx, fz, self) => {
-      let g = gapAhead(pos, fx, fz, self, 6, 45);
+      const gv = gapAhead(pos, fx, fz, self, 6, 45), v = self?.v || 0;
+      // Stått still mer än 10 s (inte vid hållplats): kör inte efter bilar som själva väntar i korsningar
+      if (self) { if (v > 0.2 || self.dwell > 0) self._st = null; else self._st ??= T; }
+      const stuck = self && self._st != null && T - self._st > 10;
+      let g = Infinity, gr = Infinity;
+      // Övergångsställen framför: gående på väg över, rött eller någon som väntar vid zebran
+      {
+        const gx = Math.floor(pos.x / 40), gz = Math.floor(pos.z / 40);
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const c of xgrid.get((gx + i) * 100003 + gz + j) || []) {
+          const dx = c.x - pos.x, dz = c.z - pos.z, along = dx * fx + dz * fz;
+          if (along < c.hw + 5 || along > 50 || Math.abs(dz * fx - dx * fz) > 5) continue;
+          if (crossBlocked(c, v, along - c.hw - 7)) gr = Math.min(gr, along - c.hw - 7);
+        }
+      }
       // Korsningar framför där bilar är på väg igenom: vänta vid kanten
       const gx = Math.floor(pos.x / 40), gz = Math.floor(pos.z / 40);
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const n of jgrid.get((gx + i) * 100003 + gz + j) || []) {
@@ -457,11 +727,11 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
           // Trafikljus: stanna på rött (och på gult om bussen hinner)
           const dx = n.x - pos.x, dz = n.z - pos.z, along = dx * fx + dz * fz;
           if (along > n.clear + 4 && along < 60 && Math.abs(dz * fx - dx * fz) < 6 && Math.abs((n.y ??= hAt(n.x, n.z)) - pos.y) < 6) {
-            const dn = Math.hypot(dx, dz) || 1, st = light(n.ctrl, phaseOf(n.ctrl, dx / dn, dz / dn)), v = self?.v || 0, dist = along - n.clear - 7;
-            if (st === 2 || (st === 1 && (v * v) / (2 * 3) < dist)) g = Math.min(g, dist);
+            const dn = Math.hypot(dx, dz) || 1, st = light(n.ctrl, phaseOf(n.ctrl, dx / dn, dz / dn)), dist = along - n.clear - 7;
+            if (st === 2 || (st === 1 && (v * v) / (2 * 3) < dist)) gr = Math.min(gr, dist);
           }
         }
-        if (!n.occ.size) continue;
+        if (!n.occ.size || stuck) continue;
         let moving = false;
         for (const o of n.occ) if (o.v > 0.8) { moving = true; break; }
         if (!moving) continue; // stillastående bilar i korsningen väntar själva (t.ex. på bussen)
@@ -469,13 +739,17 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
         if (along < n.clear + 2 || along > 40 || Math.abs(dz * fx - dx * fz) > 5) continue;
         g = Math.min(g, along - n.clear - 6 - 1);
       }
-      return g + 12;
+      const res = Math.min(gv, g, gr) + 12;
+      // Kryp sakta framåt (ca 1 m/s) om det finns lite plats framför och inget rött eller gående
+      if (stuck && gv > 1.5 && gr > 3) return Math.max(res, Math.min(gv, gr) + 12, 16.4);
+      return res;
     },
     // Antal aktiva bilar (Quest orkar färre)
     setActive(n) {
       n = Math.max(0, Math.min(cars.length, n));
       for (const c of cars.slice(n)) release(c);
       act = cars.slice(0, n); mesh.count = n;
+      pedMax = n < cars.length ? 140 : PMAX;
     },
     get active() { return act.length; },
     update(dt, buses, cam) {
@@ -492,6 +766,7 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
         for (const c of act) if (!c.held.includes(c.lane.to) && c.lane.to.junction && stopAt(c.lane) - c.s < 30) c.lane.to.app.push(c);
         for (const c of act) step(c, dt / steps);
       }
+      updatePeds(dt, cam);
       // Vakthund: bil som stått still länge långt från kameran flyttas (sista utvägen vid dödläge)
       let moved = 0;
       for (const c of act) {
