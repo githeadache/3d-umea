@@ -18,7 +18,7 @@ async function lmTry(name, fn, fallback = 0) {
     const code = /svarade (\d+)/.exec(e.message)?.[1];
     if (code === '403') console.log(`${name}: inloggningen godkänd men kontot har ingen åtkomst till produkten (403) – beställ den på Geotorget. Fortsätter utan.`);
     else if (code === '401') console.log(`${name}: fel användarnamn eller lösenord (401). Fortsätter utan.`);
-    else console.log(`${name}: ${e.message}. Fortsätter utan.`);
+    else console.log(`${name}: ${e.message}${e.cause ? ` (${e.cause.code || ""} ${e.cause.message || e.cause})` : ""}. Fortsätter utan.`);
     return fallback;
   }
 }

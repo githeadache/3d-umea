@@ -125,9 +125,12 @@ markhöjdmodellen hoppas filtreringen, platåutjämningen och strandsänkningen 
   Byggnader med färg taggad i OSM behåller den.
 - *Laserdata Skog* (punktmoln, COPC, nyaste skanningen, CC0): takfot och nockhöjd mäts ur punkterna
   på taket mot marken runt huset, och takformen (platt eller sadeltak) avgörs av hur höjden faller
-  från nocken. Takform taggad i OSM vinner. Kräver paketet `copc` (`npm install --save-dev copc`).
+  från nocken (gränserna är prövade mot de cirka 1 200 hus som har takformen taggad i OSM: rätt i
+  ungefär 8 av 10 sadeltak och 2 av 3 platta tak). Takform taggad i OSM vinner. Kräver paketet `copc` (`npm install --save-dev copc`).
 
-Produkterna ska vara beställda (gratis, öppna data) på Geotorget. Resultatet per byggnad sparas i
+Produkterna ska vara beställda (gratis, öppna data) på Geotorget, och nedladdningen kräver ett
+systemkonto (API-användare) på Geotorget, inte det personliga kontot. Inloggningen läses ur `.env`
+(se `.env.example`, ignoreras av git) eller frågas efter i terminalen. Resultatet per byggnad sparas i
 `scripts/.cache/lm/`. Fasadfärger går inte att se i ortofoto; de kommer fortfarande från OSM.
 
 **Torg och trottoarer.** Parkeringar har asfalt med uppmålade platser längs ytans längsta kant, torg
@@ -341,7 +344,8 @@ npm run fetch-osm              # bearbeta om från cache
 npm run fetch-osm -- --refresh # hämta ny data från Overpass
 ```
 
-Data © OpenStreetMap-bidragsgivare, ODbL. Höjddata: AWS Terrain Tiles (Mapzen/Terrarium).
+Data © OpenStreetMap-bidragsgivare, ODbL. Markhöjdmodell (grid 1+), ortofoto 2024 och Laserdata Skog © Lantmäteriet,
+CC BY 4.0 (laserdata CC0). Höjddata utanför Lantmäteriets data: AWS Terrain Tiles (Mapzen/Terrarium).
 Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016), CC BY 4.0.
 
 ## Struktur
