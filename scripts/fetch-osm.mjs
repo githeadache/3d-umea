@@ -2,6 +2,7 @@
 // JSON (data/umea.json) med koordinater i meter (x = öster, z = söder).
 //   node scripts/fetch-osm.mjs            hämtar (cachas i scripts/.cache)
 //   node scripts/fetch-osm.mjs --refresh  hämtar om från Overpass
+import './lm-login.mjs';
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { LANDMARKS, AREAS } from './landmarks.mjs';
 import { buildTerrain, sampler } from './terrain.mjs';
