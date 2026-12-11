@@ -11,6 +11,18 @@ import { artPhotos } from './art-photos.mjs';
 import { buildOrtho } from './ortho.mjs';
 import { roofsFromOrtho, heightsFromLaser } from './lm-buildings.mjs';
 
+// Lantmäteriets steg får inte stoppa hela körningen: vid fel används OSM/AWS-data i stället
+async function lmTry(name, fn, fallback = 0) {
+  try { return await fn(); }
+  catch (e) {
+    const code = /svarade (\d+)/.exec(e.message)?.[1];
+    if (code === '403') console.log(`${name}: inloggningen godkänd men kontot har ingen åtkomst till produkten (403) – beställ den på Geotorget. Fortsätter utan.`);
+    else if (code === '401') console.log(`${name}: fel användarnamn eller lösenord (401). Fortsätter utan.`);
+    else console.log(`${name}: ${e.message}. Fortsätter utan.`);
+    return fallback;
+  }
+}
+
 // Söderut till och med Ön (Vakin, Öbacka), västerut till Volvos fabrik på Böleäng
 const BBOX = { s: 63.796, w: 20.193, n: 63.842, e: 20.330 };
 const ORIGIN = { lat: 63.8258, lon: 20.2630 };
@@ -563,8 +575,8 @@ if (missing.length) console.log('  ej hittade:', missing.join(', '));
   }
   // Lantmäteriet: takfärger ur ortofoto, höjder och takform ur laserdata (om inloggning/cache finns)
   const lmCache = new URL('./.cache/lm/', import.meta.url);
-  await roofsFromOrtho({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache });
-  await heightsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache });
+  await lmTry('Ortofoto', () => roofsFromOrtho({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
+  await lmTry('Laserdata', () => heightsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   for (const b of out.buildings) { delete b._own; delete b._rs; }
   // Största hallen på Volvo får skylt, högsta huset på NUS helikopterplatta och skylt
   const inArea = (n) => out.buildings.filter((b) => b.ar === n);
@@ -771,7 +783,7 @@ for (const g of out.green) {
 console.log(`Träd ${out.trees.length / 4}: karterade ${mapped}, alléer ${rows}, parker ${parkTrees}, skog ${out.trees.length / 4 - mapped - rows - parkTrees}`);
 
 // ---------- Terräng ----------
-const dtm = await loadDTM({ ORIGIN, LIM, cacheDir: new URL('./.cache/lm/', import.meta.url) });
+const dtm = await lmTry('Markhöjdmodell', () => loadDTM({ ORIGIN, LIM, cacheDir: new URL('./.cache/lm/', import.meta.url) }), null);
 out.terrain = await buildTerrain({ ORIGIN, LIM, pip, dtm, cacheDir: new URL('./.cache/dem/', import.meta.url),
   buildings: out.buildings.map((b) => b.r), woods: out.green.filter((g) => g.k === 'wood').map((g) => open(g.r)),
   water: out.water.map((w) => ({ r: open(w.r), holes: (w.holes || []).map(open), A: Math.abs(area(open(w.r))) })) });
