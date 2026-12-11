@@ -350,6 +350,93 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
     heads.forEach((h, i) => { mm.compose(vp.set(h.x, h.y, h.z), qq.setFromAxisAngle(up, h.yaw), one0); for (const m of parts) m.setMatrixAt(i, mm); });
     for (const m of parts) { m.frustumCulled = false; sigGroup.add(m); }
   }
+  // ---------- Gångsignaler och skyltar vid övergångsställen ----------
+  // Signalreglerade: en stolpe på var sida (vid övergångsställets kant) med röd stående och grön gående
+  // gubbe som vetter mot andra sidan, och en gul tryckknappslåda. Obevakade: skylten "Övergångsställe"
+  // (blå med vit triangel) på båda sidor, dubbelsidig.
+  const icon = (draw, S = 64) => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = S;
+    const g = cv.getContext('2d'); draw(g, S);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  };
+  const man = (g, S, walking, color) => {
+    g.fillStyle = '#0b0b0b'; g.fillRect(0, 0, S, S);
+    g.fillStyle = color; g.strokeStyle = color; g.lineCap = 'round';
+    const u = S / 64;
+    g.beginPath(); g.arc(32 * u, 12 * u, 5.5 * u, 0, 7); g.fill();
+    g.lineWidth = 8 * u; g.beginPath(); g.moveTo(32 * u, 22 * u); g.lineTo(32 * u, 38 * u); g.stroke();
+    g.lineWidth = 5.5 * u; g.beginPath();
+    if (walking) { g.moveTo(31 * u, 37 * u); g.lineTo(22 * u, 56 * u); g.moveTo(33 * u, 37 * u); g.lineTo(43 * u, 55 * u); g.moveTo(31 * u, 24 * u); g.lineTo(21 * u, 36 * u); g.moveTo(33 * u, 24 * u); g.lineTo(43 * u, 33 * u); }
+    else { g.moveTo(29 * u, 37 * u); g.lineTo(28 * u, 57 * u); g.moveTo(35 * u, 37 * u); g.lineTo(36 * u, 57 * u); g.moveTo(28 * u, 24 * u); g.lineTo(25 * u, 40 * u); g.moveTo(36 * u, 24 * u); g.lineTo(39 * u, 40 * u); }
+    g.stroke();
+  };
+  const signTex = icon((g, S) => {
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#1f4fa8'; g.fillRect(S * 0.04, S * 0.04, S * 0.92, S * 0.92);
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(S * 0.5, S * 0.12); g.lineTo(S * 0.9, S * 0.86); g.lineTo(S * 0.1, S * 0.86); g.closePath(); g.fill();
+    g.fillStyle = '#111'; // zebra och gående i triangeln
+    for (let k = 0; k < 4; k++) g.fillRect(S * (0.25 + k * 0.14), S * 0.76, S * 0.08, S * 0.06);
+    g.save(); g.translate(S * 0.17, S * 0.22); g.scale(0.66, 0.66);
+    const tmp = document.createElement('canvas'); tmp.width = tmp.height = S; const t2 = tmp.getContext('2d');
+    man(t2, S, true, '#111'); const d = t2.getImageData(0, 0, S, S);
+    for (let i = 0; i < d.data.length; i += 4) if (d.data[i] === 11 && d.data[i + 1] === 11) d.data[i + 3] = 0; // bakgrunden genomskinlig
+    t2.putImageData(d, 0, 0); g.drawImage(tmp, 0, 0); g.restore();
+  }, 128);
+  const pedHeads = [], signs = [];
+  for (const c of crossings) {
+    const nrm = ep(c.e, c.u, 1, {}), cen = ep(c.e, c.u, 0, {}), nx = nrm.x - cen.x, nz = nrm.z - cen.z;
+    const along = (k) => { const a = ep(c.e, c.u + k, 0, {}); return [a.x - cen.x, a.z - cen.z]; };
+    for (const sd of [1, -1]) {
+      if (c.ctrl) {
+        const p = ep(c.e, c.u - (c.hw + 0.5) * sd, sd * (c.rw + 0.5), {});
+        pedHeads.push({ c, x: p.x, y: p.y, z: p.z, yaw: Math.atan2(-sd * nx, -sd * nz), st: -1 });
+      } else {
+        const p = ep(c.e, c.u + (c.hw + 0.9) * sd, sd * (c.rw + 0.6), {}), [ax, az] = along(1);
+        signs.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(ax, az) });
+      }
+    }
+  }
+  const pedLamps = [];
+  {
+    const dark = new THREE.MeshLambertMaterial({ color: 0x2a2d30 });
+    const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), vp = new THREE.Vector3(), one0 = new THREE.Vector3(1, 1, 1);
+    const place = (list, parts) => { list.forEach((h, i) => { mm.compose(vp.set(h.x, h.y, h.z), qq.setFromAxisAngle(up, h.yaw), one0); for (const m of parts) m.setMatrixAt(i, mm); }); for (const m of parts) { m.frustumCulled = false; sigGroup.add(m); } };
+    if (pedHeads.length) {
+      const N = pedHeads.length;
+      const parts = [
+        new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.06, 2.7, 6).translate(0, 1.35, 0), dark, N),
+        new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.62, 0.2).translate(0, 2.35, 0), dark, N),
+        new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.2, 0.1).translate(0, 1.0, 0.09), new THREE.MeshLambertMaterial({ color: 0xe2b416 }), N), // tryckknapp
+      ];
+      for (const [tex, yy] of [[icon((g, S) => man(g, S, false, '#ff3322')), 2.5], [icon((g, S) => man(g, S, true, '#33ff66')), 2.2]]) {
+        const lm = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.24, 0.24).translate(0, yy, 0.101), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), N);
+        for (let i = 0; i < N; i++) lm.setColorAt(i, col.setScalar(0.2));
+        pedLamps.push(lm); parts.push(lm);
+      }
+      place(pedHeads, parts);
+    }
+    if (signs.length) {
+      const N = signs.length, face = new THREE.MeshLambertMaterial({ map: signTex });
+      const plate = new THREE.PlaneGeometry(0.6, 0.6).translate(0, 2.05, 0.035);
+      const parts = [
+        new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 2.4, 6).translate(0, 1.2, 0), new THREE.MeshLambertMaterial({ color: 0x9a9da0 }), N),
+        new THREE.InstancedMesh(plate, face, N),
+        new THREE.InstancedMesh(plate.clone().rotateY(Math.PI), face, N),
+      ];
+      place(signs, parts);
+    }
+  }
+  function updatePedLights() {
+    let dirty = false;
+    pedHeads.forEach((h, i) => {
+      const st = walk(h.c) ? 1 : 0;
+      if (st === h.st) return;
+      h.st = st; dirty = true;
+      pedLamps[0].setColorAt(i, col.setScalar(st ? 0.18 : 1)); pedLamps[1].setColorAt(i, col.setScalar(st ? 1 : 0.18));
+    });
+    if (dirty) for (const m of pedLamps) m.instanceColor.needsUpdate = true;
+  }
+
   // ---------- Gångtrafikanter ----------
   // Går längs trottoaren fram till kantstenen, väntar tills det är grönt eller fritt, går över och vidare.
   const PMAX = 220, XMAX = 140; // alla gående; högst XMAX vid övergångsställena
@@ -838,7 +925,7 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
   }
 
   const sys = {
-    group, cars, lanes: lanes.length, nodes: nodes.size, tunnelLanes: lanes.filter((l) => l.e.tu).length, signals: ctrls.length, signalNodes: sigNodes.size, signalHeads: heads.length, crossings, peds,
+    group, cars, lanes: lanes.length, nodes: nodes.size, tunnelLanes: lanes.filter((l) => l.e.tu).length, signals: ctrls.length, signalNodes: sigNodes.size, signalHeads: heads.length, pedSignals: pedHeads.length, crossingSigns: signs.length, crossings, peds,
     light: (c, ph) => light(c, ph), ctrls,
     // För bussarna: fritt avstånd + 12 (bussen räknar mitt-till-mitt som mellan två bussar)
     gapAhead: (pos, fx, fz, self) => {
@@ -892,7 +979,7 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
     update(dt, buses, cam) {
       camPos = cam || null;
       T += dt;
-      updateLights();
+      updateLights(); updatePedLights();
       placed.clear();
       rebuild(buses);
       // två halvsteg vid stora tidssteg

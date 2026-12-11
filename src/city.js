@@ -357,14 +357,20 @@ function buildLines(data) {
       if (r.w >= 8 && r.k !== 'pedestrian') dashed(marks, pts, white);
     }
   }
-  // Övergångsställen: zebrarandor i vägens riktning, 0,5 m breda och 2,5 m långa
+  // Övergångsställen: zebrarandor i vägens riktning, 0,5 m breda och 3 m långa med 0,5 m mellanrum,
+  // kritvita så att de syns på håll. Vid signalreglerade dessutom en stopplinje före på var sida.
+  const zebra = new THREE.Color('#ffffff').convertSRGBToLinear();
   const xs = data.crossings || [];
   for (let i = 0; i < xs.length; i += 5) {
     const x = xs[i], z = xs[i + 1], a = xs[i + 3] / 100, w = xs[i + 4] / 10;
     const dx = Math.cos(a), dz = Math.sin(a), nx = -dz, nz = dx;
-    for (let k = -w / 2 + 0.55; k <= w / 2 - 0.5; k += 1.1) {
+    for (let k = -w / 2 + 0.45; k <= w / 2 - 0.4; k += 1.0) {
       const px = x + nx * k, pz = z + nz * k;
-      pushRibbon(marks, [[px - dx * 1.25, pz - dz * 1.25], [px + dx * 1.25, pz + dz * 1.25]], 0.5, (t, p) => gy(p[0], p[1]) + Y.road, white);
+      pushRibbon(marks, [[px - dx * 1.5, pz - dz * 1.5], [px + dx * 1.5, pz + dz * 1.5]], 0.5, (t, p) => gy(p[0], p[1]) + Y.road, zebra);
+    }
+    if (xs[i + 2]) for (const sd of [1, -1]) {
+      const cx = x + dx * sd * 2.2, cz = z + dz * sd * 2.2;
+      pushRibbon(marks, [[cx - nx * w / 2, cz - nz * w / 2], [cx + nx * w / 2, cz + nz * w / 2]], 0.3, (t, p) => gy(p[0], p[1]) + Y.road, zebra);
     }
   }
   for (const r of data.rail) {

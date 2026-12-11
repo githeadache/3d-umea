@@ -245,6 +245,10 @@ linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatse
   på rött. Varje infart har en stolpe med signal vid stopplinjen. Övergångsställen med signal mitt på en
   sträcka har egen signal (bilarna 24 s grönt, de gående 8 s).
 - **Gångtrafikanter:** 327 av OSM:s 340 övergångsställen på bilvägar har gående (zebra ritas på alla).
+- **Markeringar:** kritvita zebrarandor (0,5 m breda, 3 m långa). Signalreglerade övergångsställen har
+  stopplinje på båda sidor och gångsignal på var sida: en stolpe med röd stående och grön gående gubbe
+  som vetter mot andra sidan, plus en gul tryckknappslåda. Obevakade har skylten "Övergångsställe"
+  (blå med vit triangel) på båda sidor av gatan.
   De går längs trottoaren fram till kantstenen, väntar och går över. Vid obevakade övergångsställen
   väntar bilarna för den som står och ska gå (om bilen hinner stanna mjukt), och den gående kliver
   bara ut när ingen bil står på övergångsstället eller inte hinner stanna. Vid signal går de på grönt:
