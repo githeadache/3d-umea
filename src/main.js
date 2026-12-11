@@ -128,7 +128,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=33';
+const DATA_VERSION = '?v=34';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -151,18 +151,12 @@ function resetDrone() {
   course.reset();
 }
 
-// Rotorljud (startar vid första interaktion, krävs av webbläsaren)
+// Ljud: bara signalen vid ringbanans ringar (inget motorljud). Startar vid första
+// interaktion, vilket webbläsaren kräver.
 let audio = null;
 function startAudio() {
   if (audio) return;
-  const ctx = new AudioContext();
-  const osc = ctx.createOscillator(); osc.type = 'sawtooth';
-  const osc2 = ctx.createOscillator(); osc2.type = 'square';
-  const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 900;
-  const gain = ctx.createGain(); gain.gain.value = 0.05;
-  osc.connect(filter); osc2.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
-  osc.start(); osc2.start();
-  audio = { ctx, osc, osc2, gain };
+  audio = { ctx: new AudioContext() };
 }
 function chime(final) {
   if (!audio) return;
@@ -419,13 +413,6 @@ renderer.setAnimationLoop((time) => {
   course.update(dt);
   updateCamera(dt);
   updateArrow();
-
-  if (audio) {
-    const t = audio.ctx.currentTime;
-    const f = 140 + inp.throttle * 40 + drone.speed * 3;
-    audio.osc.frequency.setTargetAtTime(f, t, 0.08);
-    audio.osc2.frequency.setTargetAtTime(f * 1.51, t, 0.08);
-  }
 
   placeMinimap(dt);
   hudTimer -= dt;
