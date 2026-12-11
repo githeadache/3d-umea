@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { profiles } from './bridges.js';
 import { groundAt } from './terrain.js';
 
 // Busslinjer (Ultra): färgade linjeband på gatorna, hållplatsskyltar med väderskydd och
@@ -36,31 +37,10 @@ export function normals(pts) {
   }
   return N;
 }
-// Höjd: brobana om punkten ligger på en bro, annars marken
-export function heightFn(roads, bridgeHeight) {
-  const bridges = roads.filter((r) => r.b && r.p.length > 1).map((r) => {
-    let total = 0; const acc = [0];
-    for (let i = 1; i < r.p.length; i++) { total += Math.hypot(r.p[i][0] - r.p[i - 1][0], r.p[i][1] - r.p[i - 1][1]); acc.push(total); }
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const [x, z] of r.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
-    return { p: r.p, acc, total, w: r.w, h: bridgeHeight(r.p, r.w >= 6 ? 9 : 6), x0: x0 - 10, x1: x1 + 10, z0: z0 - 10, z1: z1 + 10 };
-  });
-  // tx, tz = bussens färdriktning: en bro följs bara om den går åt samma håll som bussen,
-  // annars kör bussen under den (korsande bro)
-  return (x, z, tx = 0, tz = 0) => {
-    let best = null;
-    for (const b of bridges) {
-      if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;
-      for (let i = 1; i < b.p.length; i++) {
-        const a = b.p[i - 1], c = b.p[i], dx = c[0] - a[0], dz = c[1] - a[1], L2 = dx * dx + dz * dz || 1;
-        const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
-        const d = Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z);
-        if ((tx || tz) && Math.abs(tx * dx + tz * dz) / Math.sqrt(L2) < 0.8) continue;
-        if (d < b.w / 2 + 2.5 && (!best || d < best.d)) best = { d, y: b.h((b.acc[i - 1] + Math.sqrt(L2) * t) / b.total) };
-      }
-    }
-    return best && Number.isFinite(best.y) ? best.y : gy(x, z) + 0.12;
-  };
+// Höjd: brobana eller bank om punkten ligger på en (se bridges.js), annars marken.
+// tx, tz = färdriktningen: en bro följs bara om den går åt samma håll, annars kör fordonet under den.
+export function heightFn(data) {
+  return profiles(data).elevAt;
 }
 
 class Track {
@@ -265,8 +245,8 @@ function buildRibbons(lines) {
 }
 
 // ---------- Systemet ----------
-export function buildBus(data, { bridgeHeight }) {
-  const hAt = heightFn(data.roads, bridgeHeight);
+export function buildBus(data) {
+  const hAt = heightFn(data);
   const lines = (data.bus || []).map((l) => ({ ref: l.ref, col: l.col, tracks: l.d.map((d) => new Track(d, hAt)).filter((t) => t.len > 50) })).filter((l) => l.tracks.length);
   const group = new THREE.Group();
   if (!lines.length) return { group, lines, update() {}, ride() {}, stopRide() {}, riding: false };

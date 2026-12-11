@@ -128,7 +128,7 @@ let city = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=29';
+const DATA_VERSION = '?v=30';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -387,7 +387,7 @@ renderer.setAnimationLoop((time) => {
   const auto = city && autopilot.tick(dt, active, course.active || tour?.on || !!bus?.riding);
   bus?.update(dt);
   // Färre bilar i VR (Quest-processorn)
-  if (city?.traffic) { const want = renderer.xr.isPresenting ? 380 : city.traffic.cars.length; if (city.traffic.active !== want) city.traffic.setActive(want); }
+  if (city?.traffic) { const want = renderer.xr.isPresenting ? 190 : city.traffic.cars.length; if (city.traffic.active !== want) city.traffic.setActive(want); }
   city?.traffic?.update(dt, bus?.buses, drone.pos);
   for (const name of bus?.events || []) { course.message = { text: name, ttl: 4 }; hudTimer = 0; }
   if (bus?.riding) {

@@ -109,27 +109,40 @@ function leafTexture() {
 }
 
 // Stam eller gren mellan två punkter; colorAt(t, vinkel) ger färgen längs stammen
-function limb(x0, y0, z0, x1, y1, z1, r0, r1, seg, hseg, colorAt) {
+// bend = { a, f, s }: krökning (meter i sidled), rotansvällning och fröt för krökens riktning
+function limb(x0, y0, z0, x1, y1, z1, r0, r1, seg, hseg, colorAt, bend = null) {
   const L = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
   const g = new THREE.CylinderGeometry(r1, r0, L, seg, hseg, true);
   const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
     const t = p.getY(i) / L + 0.5, ang = Math.atan2(p.getZ(i), p.getX(i));
+    if (bend) {
+      const fl = 1 + bend.f * Math.max(0, 1 - t / 0.07) ** 2 + 0.06 * noise(ang * 1.5, t * 9, bend.s);
+      const ox = bend.a * (Math.sin(t * Math.PI * 1.2 + bend.s) - Math.sin(bend.s)) , oz = bend.a * 0.6 * (Math.sin(t * Math.PI * 2.1 + bend.s * 2) - Math.sin(bend.s * 2));
+      p.setXYZ(i, p.getX(i) * fl + ox, p.getY(i), p.getZ(i) * fl + oz);
+    }
     c.copy(colorAt(t, ang));
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
+  if (bend) g.computeVertexNormals();
   const dir = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0).normalize();
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
   g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   return finish(g, col);
 }
 const solid = (hex, dark = 0.75) => { const a = C(hex), b = a.clone().multiplyScalar(dark), c = new THREE.Color(); return (t) => c.copy(b).lerp(a, t); };
-const birchBark = () => {
-  const w = C('#e9e6dc'), d = C('#2b2826'), base = C('#4a4540'), c = new THREE.Color();
+// Björkbark: krithvit med vågräta svarta streck (lenticeller), mörk skrovlig bas som ger
+// sig upp i svarta fläckar, och svarta "ögon" där grenar suttit
+const birchBark = (seed = 0) => {
+  const w = C('#ece9e0'), cream = C('#d9d1bf'), d = C('#23201e'), base = C('#3c3833'), c = new THREE.Color();
   return (t, ang) => {
-    if (t < 0.12) return c.copy(base).lerp(w, (t / 0.12) * 0.6);
-    const spot = noise(t * 31, ang * 2.1, 3.3) > 0.45;
-    return spot ? c.copy(d) : c.copy(w).multiplyScalar(0.92 + 0.08 * Math.sin(t * 40));
+    const n = noise(t * 20 + seed, ang * 1.3, 1.7 + seed);
+    const rough = 0.07 + 0.04 * n; // den mörka basen når olika högt runt stammen
+    if (t < rough) return c.copy(base).lerp(d, 0.4 + 0.4 * noise(t * 60, ang * 3, seed)).multiplyScalar(0.9 + 0.2 * n);
+    if (t < rough + 0.07 && noise(t * 40, ang * 2.5, seed + 2) > 0.15) return c.copy(d).lerp(base, 0.5);
+    if (noise(t * 70 + seed, ang * 0.9, 5.1) > 0.5) return c.copy(d).lerp(w, 0.1); // streck, breda runt om och smala på höjden
+    if (noise(t * 13, ang * 2.2, seed + 8) > 0.72) return c.copy(d).lerp(w, 0.15); // grenärr
+    return c.copy(w).lerp(cream, 0.5 + 0.5 * noise(t * 9, ang, seed + 4)).multiplyScalar(0.9 + 0.1 * Math.sin(t * 50));
   };
 };
 
@@ -193,27 +206,35 @@ function birchCrown(parts, hi, cr, cl, seed) {
 }
 function birch(hi) {
   const bark = birchBark();
-  const parts = [limb(0, 0, 0, 0.15, 10, 0, 0.21, 0.06, hi ? 7 : 4, hi ? 9 : 1, bark)];
+  const parts = [hi ? limb(0, 0, 0, 0.15, 10, 0, 0.22, 0.05, 10, 16, bark, { a: 0.22, f: 0.6, s: 0.7 }) : limb(0, 0, 0, 0.15, 10, 0, 0.21, 0.06, 4, 1, bark)];
   const cr = crownOf([0, 8.4, 0], 4.0, 12.6, 2.7, '#a6cc62', '#46742c');
   cr.core = 0.62;
   const cl = hi
-    ? [[0, 10.2, 0, 1.7, 1.45], [-1.3, 8.2, 0.6, 1.45, 1.4], [1.2, 7.8, -0.7, 1.4, 1.45], [0.5, 6.8, 1.3, 1.2, 1.5], [-0.6, 6.6, -1.2, 1.15, 1.5],
-       [0.2, 11.6, 0.2, 1.0, 1.3], [-2.0, 6.4, -0.2, 0.75, 2.1], [2.0, 6.2, 0.4, 0.75, 2.2], [0.2, 5.6, -2.0, 0.7, 2.1], [-0.3, 5.8, 2.0, 0.7, 2.0]]
+    ? [[0, 10.2, 0, 1.75, 1.45], [-1.3, 8.2, 0.6, 1.5, 1.4], [1.2, 7.8, -0.7, 1.45, 1.45], [0.5, 6.8, 1.3, 1.25, 1.5], [-0.6, 6.6, -1.2, 1.2, 1.5],
+       [0.2, 11.6, 0.2, 1.0, 1.3], [-2.0, 6.2, -0.2, 0.8, 2.1], [2.0, 6.0, 0.4, 0.8, 2.2]]
     : [[0.1, 8.4, 0.1, 2.3, 2.0]];
-  if (hi) for (const [x, y, z] of cl.slice(1, 5)) parts.push(limb(0.05, y - 1.6, 0, x * 0.85, y + 0.3, z * 0.85, 0.07, 0.03, 4, 1, () => C('#d6d2c8')));
+  if (hi) {
+    // Grenar: vita med mörka partier, uppåtriktade och sedan hängande ut mot klumparna
+    const twig = birchBark(3);
+    for (const [x, y, z] of cl.slice(1, 5)) parts.push(limb(0.05, y - 1.9, 0, x * 0.85, y + 0.3, z * 0.85, 0.075, 0.03, 5, 2, twig));
+    for (const [x, y, z] of cl.slice(6)) parts.push(limb(0.08, y + 0.6, 0, x * 0.9, y + 0.9, z * 0.9, 0.06, 0.025, 4, 1, twig));
+    // Nedersta döda kvistar (typiska för björk)
+    for (const [a, y] of [[0.6, 3.6], [2.9, 4.3], [4.6, 3.1]]) parts.push(limb(0.03, y, 0, Math.cos(a) * 0.7, y + 0.25, Math.sin(a) * 0.7, 0.025, 0.008, 3, 1, () => C('#3a332d')));
+  }
   birchCrown(parts, hi, cr, cl, 4);
   return merge(parts);
 }
 // Flerstammig trädgårdsbjörk: tre stammar som delar sig från roten
 function clumpBirch(hi) {
-  const bark = birchBark();
   const stems = [[1.1, 0.5], [-0.9, 0.8], [0.1, -1.1]];
-  const parts = (hi ? stems : stems.slice(0, 2)).map(([dx, dz]) => limb(0, 0, 0, dx, 8.2, dz, 0.15, 0.05, hi ? 6 : 3, hi ? 7 : 1, bark));
+  const parts = (hi ? stems : stems.slice(0, 2)).map(([dx, dz], i) => hi
+    ? limb(0, 0, 0, dx, 8.2, dz, 0.16, 0.045, 8, 13, birchBark(i * 5), { a: 0.15, f: 0.45, s: i * 2.1 })
+    : limb(0, 0, 0, dx, 8.2, dz, 0.15, 0.05, 3, 1, birchBark()));
   const cr = crownOf([0, 7.4, 0], 3.4, 11, 3.2, '#a6cc62', '#46742c');
   cr.core = 0.62;
   const cl = hi
     ? [[1.2, 8.6, 0.6, 1.5, 1.4], [-1.0, 8.9, 0.9, 1.5, 1.4], [0.1, 8.4, -1.3, 1.45, 1.45], [0, 10.2, 0, 1.3, 1.3],
-       [2.2, 6.4, 0.6, 0.8, 2.0], [-2.1, 6.6, 1.0, 0.8, 2.0], [0.2, 6.2, -2.3, 0.75, 2.1]]
+       [2.2, 6.4, 0.6, 0.85, 2.0], [-2.1, 6.6, 1.0, 0.85, 2.0]]
     : [[0.1, 8.0, 0.1, 2.6, 1.7]];
   birchCrown(parts, hi, cr, cl, 31);
   return merge(parts);

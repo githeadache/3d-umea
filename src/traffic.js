@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resample, normals, heightFn } from './bus.js';
 import { carGeometry, CAR_COLORS } from './props.js';
+import { groundAt } from './terrain.js';
 
 // Biltrafik på OSM:s vägnät.
 //  - Vägarna delas i kanter mellan korsningar; varje kant har ett körfält per tillåten riktning
@@ -17,8 +18,8 @@ const RANK = {
 const VLIM = [0, 2.8, 8.3, 11.1, 13.9, 19.4]; // m/s per rang: gångfart, 30, 40, 50, 70 km/h
 const STEP = 2, HALF = 2.15, ACC = 2.2, DEC = 4.5;
 
-export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 } = {}) {
-  const hAt = heightFn(data.roads, bridgeHeight);
+export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
+  const hAt = heightFn(data);
   const CELL = 16, hash = new Map(); // rumsligt index över fordonen (fylls varje bildruta)
   // Vägar på marken och i tunnel (tunnlarna ritas inte; bilarna kör där under marken)
   const roads = [...data.roads, ...(data.tunnels || []).map((t) => ({ ...t, tu: 1 }))].filter((r) => RANK[r.k] && r.p.length > 1);
@@ -100,9 +101,14 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     if (e.y) return e.y;
     e.y = new Float32Array(e.pts.length);
     if (e.tu) {
-      // Tunnel: rak lutning mellan mynningarna
+      // Tunnel: från mynningarna ned (högst 8 % lutning) till minst 6,5 m under markytan,
+      // så att bilarna inte syns ovan jord mitt i tunneln
       const y0 = hAt(e.pts[0][0], e.pts[0][1]), y1 = hAt(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);
-      for (let i = 0; i < e.pts.length; i++) e.y[i] = y0 + ((y1 - y0) * e.cum[i]) / (e.len || 1);
+      for (let i = 0; i < e.pts.length; i++) {
+        const lin = y0 + ((y1 - y0) * e.cum[i]) / (e.len || 1), dEnd = Math.min(e.cum[i], e.len - e.cum[i]);
+        const g = Math.max(0, groundAt(e.pts[i][0], e.pts[i][1]));
+        e.y[i] = Math.max(lin - 0.08 * dEnd, Math.min(lin, g - 6.5));
+      }
       return e.y;
     }
     for (let i = 0; i < e.pts.length; i++) {
@@ -346,8 +352,8 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   }
   // ---------- Gångtrafikanter ----------
   // Går längs trottoaren fram till kantstenen, väntar tills det är grönt eller fritt, går över och vidare.
-  const PMAX = 260;
-  let pedMax = PMAX;
+  const PMAX = 380, XMAX = 260; // alla gående; högst XMAX vid övergångsställena
+  let pedMax = XMAX, sideMax = 120, sideN = 0;
   const freeSlots = [];
   for (let i = PMAX - 1; i >= 0; i--) freeSlots.push(i);
   const peds = [];
@@ -430,6 +436,90 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
     const a = ep(c.e, c.u + j, s * (c.rw + 0.4), {}), b = ep(c.e, c.u + j, -s * (c.rw + 0.4), {});
     return [{ x: a.x, y: a.y + 0.1, z: a.z, cross: c }, { x: b.x, y: b.y + 0.1, z: b.z, cross: null }];
   };
+  // ---------- Gående på trottoarer och gångvägar ----------
+  // Gångnätet: OSM:s gång- och cykelvägar och gågator. Ett hörn som delas med en bilväg är där
+  // gångvägen korsar gatan: där vänder man (gatan korsas bara vid övergångsställena ovan).
+  // Längs gator utan inritad gångväg bredvid läggs en trottoar på var sida.
+  const wn = new Map(); // hörn → { x, z, nb: Set, bar }
+  const carKeys = new Set();
+  for (const r of roads) for (const p of r.p) carKeys.add(K(p));
+  const wnode = (k, x, z) => { let n = wn.get(k); if (!n) { n = { k, x, z, nb: new Set(), bar: carKeys.has(k) }; wn.set(k, n); } return n; };
+  const WALK = new Set(['footway', 'path', 'pedestrian', 'cycleway']);
+  const fgrid = new Set(); // var gångvägarna går (4 m rutor)
+  for (const r of data.roads) {
+    if (!WALK.has(r.k) || r.p.length < 2) continue;
+    for (let i = 1; i < r.p.length; i++) {
+      const a = r.p[i - 1], b = r.p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 0.3) continue;
+      const na = wnode(K(a), a[0], a[1]), nb = wnode(K(b), b[0], b[1]);
+      na.nb.add(nb); nb.nb.add(na);
+      for (let t = 0; t <= L; t += 3) fgrid.add(Math.floor((a[0] + (b[0] - a[0]) * t / L) / 4) * 100003 + Math.floor((a[1] + (b[1] - a[1]) * t / L) / 4));
+    }
+  }
+  const nearFoot = (x, z) => {
+    const gx = Math.floor(x / 4), gz = Math.floor(z / 4);
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (fgrid.has((gx + i) * 100003 + gz + j)) return true;
+    return false;
+  };
+  let vs = 0;
+  for (const e of edges) {
+    if (e.tu || e.ra || e.rank < 2 || e.rank > 4 || e.len < 30) continue;
+    for (const sd of [1, -1]) {
+      const lat = sd * (e.w / 2 + 1.6 - (e.o ? 0 : 0));
+      let prev = null;
+      for (let u = 8; u <= e.len - 8; u += 4) {
+        const p = ep(e, u, lat, {});
+        if (nearFoot(p.x, p.z) || onOtherRoad(p.x, p.z, e)) { prev = null; continue; }
+        const n = wnode('v' + vs++, p.x, p.z);
+        if (prev) { prev.nb.add(n); n.nb.add(prev); }
+        prev = n;
+      }
+    }
+  }
+  // Rumsligt index över gångnätets sträckor (64 m rutor)
+  const wgrid = new Map();
+  for (const n of wn.values()) for (const m of n.nb) {
+    if (n.k > m.k) continue;
+    const k = Math.floor((n.x + m.x) / 128) * 100003 + Math.floor((n.z + m.z) / 128);
+    if (!wgrid.has(k)) wgrid.set(k, []);
+    wgrid.get(k).push(n, m);
+  }
+  // Nästa punkter för en gående i nätet: nästa hörn (inte tillbaka om det går), vänd vid gata eller återvändsgränd
+  function extendWalker(p) {
+    const w = p.walker;
+    let opts = [...w.cur.nb].filter((m) => m !== w.prev && !m.bar);
+    let next;
+    if (opts.length) next = opts[Math.floor(rnd() * opts.length)];
+    else next = w.prev && !w.prev.bar ? w.prev : [...w.cur.nb].find((m) => !m.bar);
+    if (!next) return false;
+    const a = w.cur, L = Math.hypot(next.x - a.x, next.z - a.z) || 1, dx = (next.x - a.x) / L, dz = (next.z - a.z) / L;
+    const ox = -dz * w.off, oz = dx * w.off; // håll höger
+    const steps = Math.max(1, Math.ceil(L / 5));
+    for (let i = 1; i <= steps; i++) {
+      const x = a.x + (next.x - a.x) * i / steps + ox, z = a.z + (next.z - a.z) * i / steps + oz;
+      p.path.push({ x, y: hAt(x, z, dx, dz) + 0.05, z, cross: null });
+    }
+    w.prev = a; w.cur = next;
+    return true;
+  }
+  function spawnWalker(cam) {
+    if (!freeSlots.length) return;
+    const r = 30 + Math.sqrt(rnd()) * 330, a = rnd() * Math.PI * 2, x = cam.x + Math.cos(a) * r, z = cam.z + Math.sin(a) * r;
+    const cell = wgrid.get(Math.floor(x / 64) * 100003 + Math.floor(z / 64));
+    if (!cell) return;
+    const i = Math.floor(rnd() * (cell.length / 2)) * 2;
+    let A = cell[i], B = cell[i + 1];
+    if (rnd() < 0.5) [A, B] = [B, A];
+    const t = rnd(), sx = A.x + (B.x - A.x) * t, sz = A.z + (B.z - A.z) * t;
+    if (Math.hypot(sx - cam.x, sz - cam.z) < 25) return;
+    const L = Math.hypot(B.x - A.x, B.z - A.z) || 1, dx = (B.x - A.x) / L, dz = (B.z - A.z) / L, off = 0.4 + rnd() * 0.6;
+    const p = { slot: freeSlots.pop(), path: [{ x: sx - dz * off, y: hAt(sx, sz, dx, dz) + 0.05, z: sz + dx * off, cross: null }], seg: 0, t: 0, v: 1.1 + rnd() * 0.5, st: 0, wait: 0, ph: rnd() * 6, sc: 0.93 + rnd() * 0.12, x: sx, y: 0, z: sz, yaw: Math.atan2(dx, dz), on: null, walker: { prev: A, cur: A, off }, life: 60 + rnd() * 120 };
+    // Första biten: från startpunkten till B
+    p.walker.prev = A; p.walker.cur = B;
+    p.path.push({ x: B.x - dz * off, y: hAt(B.x, B.z, dx, dz) + 0.05, z: B.z + dx * off, cross: null });
+    if (B.bar) { p.walker.cur = A; p.walker.prev = B; p.path.pop(); p.path.push({ x: A.x + dz * off, y: hAt(A.x, A.z, dx, dz) + 0.05, z: A.z - dx * off, cross: null }); }
+    peds.push(p); sideN++;
+  }
   function spawnPed(c) {
     if (!c.peds || !freeSlots.length) return;
     let s = rnd() < 0.5 ? 1 : -1;
@@ -452,6 +542,7 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
   const VS = new THREE.Vector3(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0), MB = new THREE.Matrix4(), ML = new THREE.Matrix4(), MT = new THREE.Matrix4(), MR = new THREE.Matrix4(), MS = new THREE.Matrix4();
   function removePed(i) {
     const p = peds[i];
+    if (p.walker) sideN--;
     if (p.on) p.on.on--;
     for (const m of Object.values(pm)) m.setMatrixAt(p.slot, ZERO);
     freeSlots.push(p.slot);
@@ -466,11 +557,19 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
       if (d > 450) { c.next = 0; continue; }
       const iv = Math.hypot(c.x, c.z) < 1500 ? 9 : 18;
       if (!c.next) c.next = T + rnd() * iv;
-      if (T >= c.next) { c.next = T + iv * (0.5 + rnd()); if (peds.length < pedMax) spawnPed(c); }
+      if (T >= c.next) { c.next = T + iv * (0.5 + rnd()); if (peds.length - sideN < pedMax) spawnPed(c); }
     }
+    if (cam) for (let k = 0; k < 3 && sideN < sideMax; k++) spawnWalker(cam);
     for (const p of peds) if (p.st === 1) p.path[p.seg].cross.waiting++;
     for (let i = peds.length - 1; i >= 0; i--) {
       const p = peds[i];
+      if (p.walker) {
+        // Trottoargående: förläng vägen i förväg; försvinner när livet är slut och ingen ser på nära håll
+        p.life -= dt;
+        if (p.life < 0 && cam && Math.hypot(p.x - cam.x, p.z - cam.z) > 70) { removePed(i); continue; }
+        if (p.seg > 30) { p.path.splice(0, p.seg); p.seg = 0; }
+        while (p.seg >= p.path.length - 3) if (!extendWalker(p)) break;
+      }
       let A = p.path[p.seg], B = p.path[p.seg + 1];
       if (!B) { removePed(i); continue; }
       let moving = true;
@@ -749,7 +848,8 @@ export function buildTraffic(data, { bridgeHeight, density = 1 / 140, max = 650 
       n = Math.max(0, Math.min(cars.length, n));
       for (const c of cars.slice(n)) release(c);
       act = cars.slice(0, n); mesh.count = n;
-      pedMax = n < cars.length ? 140 : PMAX;
+      const vr = n < cars.length;
+      pedMax = vr ? 120 : XMAX; sideMax = vr ? 50 : 120;
     },
     get active() { return act.length; },
     update(dt, buses, cam) {

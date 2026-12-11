@@ -38,7 +38,16 @@ bottenvåningarna, takbrädd och ventilationsaggregat på platta tak samt skorst
 
 Marken följer öppna höjddata (AWS Terrain Tiles / Terrarium, ~4 m upplösning, filtrerat till ett 20 m-rutnät
 relativt älvens yta). Centrum ligger ~10 m över älven, Stadshuset ~18 m och Gammlia ~50 m. Hus, träd, vägar,
-lyktor och bilar står på marken; broarna går mellan landfästena med minst ~8 m fri höjd över vattnet.
+lyktor och bilar står på marken.
+
+**Broar och tunnlar** (`src/bridges.js`): brodelar som möts ände mot ände slås ihop till en bro. Brobanan går
+rakt mellan landfästena med en svag överhöjning. Det som korsar under bron kräver fri höjd (bilväg ~4,6 m,
+gång-/cykelväg ~2,6 m, järnväg ~5,9 m, plus ~1 m konstruktion; över älven 9 m för breda broar, annars 6 m).
+Räcker inte höjden höjs vägen före bron på en bank (högst 5 % för bilvägar, 7 % för gångvägar, 3 % för
+järnväg), fram till närmaste korsning. Ligger korsningen för nära bron blir påfarten brantare (högst 10/12/5 %),
+och då blir den fria höjden lägre än önskat (24 av 170 passager under broar, oftast 1–2 m för lite). Pelare
+står inte mitt i vägar och järnvägar. Bilar i tunnlar kör ned till minst 6,5 m under markytan. Höjderna är
+modellerade: OSM saknar höjder och markmodellen är för grov för att visa bankar.
 Höjddatan är en ytmodell (med träd och hus), därför används lägsta värdet i varje 20 m-ruta.
 
 ### Båtar och gästhamnar
@@ -216,7 +225,7 @@ linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatse
 
 ## Biltrafik
 
-`src/traffic.js` låter 650 bilar köra på OSM:s bilvägar (380 i VR). Gång- och cykelvägar och servicevägar
+`src/traffic.js` låter 325 bilar köra på OSM:s bilvägar (190 i VR), mest som inslag i stadsbilden. Gång- och cykelvägar och servicevägar
 (parkeringsgångar) ingår inte.
 
 - **Vägnätet:** vägarna byggs ihop till ett nät med korsningar där vägarna delar punkter. Broar har inga
@@ -240,8 +249,12 @@ linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatse
   väntar bilarna för den som står och ska gå (om bilen hinner stanna mjukt), och den gående kliver
   bara ut när ingen bil står på övergångsstället eller inte hinner stanna. Vid signal går de på grönt:
   i en ljuskorsning när vägen de korsar har rött. På esplanaderna går de över båda körbanorna i följd.
-  Upp till 260 gående inom 450 m från kameran (140 i VR). Bilarna kör inte ut på ett övergångsställe
+  Upp till 260 gående vid övergångsställena inom 450 m från kameran (120 i VR). Bilarna kör inte ut på ett övergångsställe
   om kön på andra sidan inte räcker fram. Bussarna stannar också för gående och rött.
+- **Gående på trottoarer:** upp till 120 gående (50 i VR) inom ~350 m från kameran promenerar på OSM:s
+  gång- och cykelvägar och på trottoarer längs gator som saknar inritad gångväg bredvid. Där en gångväg
+  korsar en bilväg vänder de (gatan korsas bara vid övergångsställena). De försvinner först när de är
+  längre bort än 70 m.
 - **Inga stockningar:** en bil eller buss som stått still mer än 10 s utan rött, gående eller väntan
   vid en korsning kryper sakta fram i kön. En buss som stått still länge väntar inte heller på bilar
   som själva står stilla i en korsning.

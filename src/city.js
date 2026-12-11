@@ -5,6 +5,7 @@ import { buildBus } from './bus.js';
 import { snowAll } from './season.js';
 import { createMinimap } from './minimap.js';
 import { buildTraffic } from './traffic.js';
+import { profiles } from './bridges.js';
 import { buildLamps, buildCars, buildCabs, buildMills, buildPortals, buildFurniture, buildHedges } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
@@ -277,7 +278,7 @@ function pushRibbon(out, pts, width, heightAt, color, sides = 0) {
     }
     L.push([p[0] + nx * hw, p[1] + nz * hw]);
     R.push([p[0] - nx * hw, p[1] - nz * hw]);
-    H.push(heightAt(acc[i] / total, p));
+    H.push(typeof heightAt === 'function' ? heightAt(acc[i] / total, p) : heightAt[i]);
   }
   const { pos, nor, col } = out;
   const push = (x, y, z, nx2, ny, nz2) => { pos.push(x, y, z); nor.push(nx2, ny, nz2); col.push(color.r, color.g, color.b); };
@@ -302,6 +303,34 @@ function pushRibbon(out, pts, width, heightAt, color, sides = 0) {
   }
 }
 
+// Bank under en upphöjd väg: slänt 1:1,5 från vägkanten ned till marken på båda sidor
+function pushBank(out, pts, width, ys, color) {
+  const n = pts.length, hw = width / 2, { pos, nor, col } = out;
+  const push = (x, y, z, nx, ny, nz) => { pos.push(x, y, z); nor.push(nx, ny, nz); col.push(color.r, color.g, color.b); };
+  const E = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L, p = pts[i];
+    E.push([nx, nz, p]);
+  }
+  for (const s of [1, -1]) for (let i = 0; i < n - 1; i++) {
+    const row = (k) => {
+      const [nx, nz, p] = E[k], ex = p[0] + s * nx * hw, ez = p[1] + s * nz * hw;
+      const drop = Math.max(0, ys[k] - gy(ex, ez)), ox = ex + s * nx * drop * 1.5, oz = ez + s * nz * drop * 1.5;
+      return [ex, ys[k], ez, ox, gy(ox, oz) - 0.05, oz, s * nx * 0.55, s * nz * 0.55];
+    };
+    const r0 = row(i), r1 = row(i + 1);
+    // Trianglar med framsidan uppåt-utåt (annars ritas de som baksidor, mörka)
+    const tri = (A, B, C) => {
+      const cy = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]);
+      if (cy < 0) [B, C] = [C, B];
+      for (const P of [A, B, C]) push(P[0], P[1], P[2], r0[6], 0.83, r0[7]);
+    };
+    const e0 = r0.slice(0, 3), e1 = r1.slice(0, 3), o0 = r0.slice(3, 6), o1 = r1.slice(3, 6);
+    tri(e0, e1, o1); tri(e0, o1, o0);
+  }
+}
+
 function buildLines(data) {
   const ground = { pos: [], nor: [], col: [] };
   const railG = { pos: [], nor: [], col: [] };
@@ -321,11 +350,8 @@ function buildLines(data) {
   const drape = (lift) => (t, p) => gy(p[0], p[1]) + lift;
   for (const r of roads) {
     const c = r.k === 'pedestrian' ? stone : r.w >= 8 ? asphalt : r.w >= 4 ? minor : path;
-    if (r.b) {
-      const hAt = bridgeHeight(r.p, r.w >= 6 ? 9 : 6);
-      pushRibbon(bridge, densify(r.p, 8), r.w + 1, (t) => hAt(t), c, 1.2);
-      pillarsAlong(r.p, hAt, pillars);
-    } else {
+    if (r.b) continue; // broar: se nedan
+    {
       const pts = densify(r.p, 10);
       pushRibbon(ground, pts, r.w, drape(r.w <= 3 ? Y.path : Y.road), c);
       if (r.w >= 8 && r.k !== 'pedestrian') dashed(marks, pts, white);
@@ -342,8 +368,41 @@ function buildLines(data) {
     }
   }
   for (const r of data.rail) {
-    if (r.b) { const hAt = bridgeHeight(r.p, 9); pushRibbon(bridge, densify(r.p, 8), 5, (t) => hAt(t), rail, 1.5); pillarsAlong(r.p, hAt, pillars); }
-    else pushRibbon(railG, densify(r.p, 10), 3.5, drape(Y.rail), rail);
+    if (!r.b) pushRibbon(railG, densify(r.p, 10), 3.5, drape(Y.rail), rail);
+  }
+
+  // Broar och påfartsbankar ur höjdprofilerna (bridges.js). Banken ritas där vägen ligger mer än
+  // 0,4 m över marken; lägre än så syns vägen på marken under.
+  const bank = new THREE.Color('#6b7350').convertSRGBToLinear();
+  for (const pr of profiles(data).list) {
+    const c = pr.rail ? rail : pr.k === 'pedestrian' ? stone : pr.w >= 8 ? asphalt : pr.w >= 4 ? minor : path;
+    const n = pr.x.length, show = (q) => pr.br[q] || pr.y[q] - pr.g[q] > 0.42;
+    for (let q = 0; q < n; q++) {
+      if (!show(q)) continue;
+      let e = q;
+      while (e + 1 < n && show(e + 1)) e++;
+      const a = Math.max(0, q - 1), b = Math.min(n - 1, e + 1);
+      // Dela i bro- och bankdelar (med en gemensam punkt i skarven)
+      for (let i = a; i < b;) {
+        const isB = pr.br[i + 1] && pr.br[i] ? 1 : 0;
+        let j = i + 1;
+        while (j < b && (pr.br[j + 1] && pr.br[j] ? 1 : 0) === isB) j++;
+        const pts = [], ys = [];
+        for (let k = i; k <= j; k++) { pts.push([pr.x[k], pr.z[k]]); ys.push(pr.y[k]); }
+        if (isB) pushRibbon(bridge, pts, pr.rail ? 5 : pr.w + 1, ys, c, 1.2);
+        else { pushRibbon(bridge, pts, pr.rail ? 3.5 : pr.w, ys, c); pushBank(bridge, pts, pr.rail ? 3.5 : pr.w, ys, bank); }
+        i = j;
+      }
+      q = e;
+    }
+    // Pelare var 35:e meter under brobanan, inte mitt i vägar och järnvägar under
+    const under = pr.req.filter((r) => !r.water);
+    for (let q = 0, next = 17; q < n; q++) {
+      if (!pr.br[q] || pr.s[q] < next) continue;
+      next = pr.s[q] + 35;
+      const h = pr.y[q] - 1.2 - pr.g[q];
+      if (h > 2 && !under.some((r) => Math.abs(r.s - pr.s[q]) < 7)) pillars.push([pr.x[q], pr.z[q], h, pr.g[q]]);
+    }
   }
 
   const mk = (o, side) => {
@@ -378,38 +437,6 @@ function dashed(out, pts, color) {
       pushRibbon(out, [[a[0] + dx * s, a[1] + dz * s], [a[0] + dx * e, a[1] + dz * e]], 0.18, (t, p) => gy(p[0], p[1]) + Y.road, color);
     }
     acc += L;
-  }
-}
-
-// Brohöjd längs bron (t = 0..1): rak linje mellan landfästena plus en båge.
-// Broar över älven når minst 8 m över vattnet, andra (över gator) får en båge.
-export function bridgeHeight(pts, peak) {
-  const n = pts.length, a = pts[0], b = pts[n - 1];
-  const g0 = gy(a[0], a[1]), g1 = gy(b[0], b[1]);
-  const mid = pts[n >> 1];
-  const overWater = groundAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) < 0 || groundAt(mid[0], mid[1]) < 0;
-  const bump = overWater ? Math.max(1, peak - Math.min(g0, g1)) : peak * 0.6;
-  return (t) => Y.road + g0 + (g1 - g0) * t + bump * Math.sin(Math.PI * t) ** 0.6;
-}
-
-export function pillarsAlong(pts, hAt, out) {
-  if (typeof hAt === 'number') { const pk = hAt; hAt = (t) => pk * Math.sin(Math.PI * t) ** 0.6; }
-  let total = 0;
-  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-  if (total < 40) return;
-  const step = 35;
-  let acc = 0, next = step;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i];
-    const seg = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    while (acc + seg >= next && next < total - 10) {
-      const t = (next - acc) / seg;
-      const x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t, g = gy(x, z);
-      const h = hAt(next / total) - 1.2 - g;
-      if (h > 2) out.push([x, z, h, g]);
-      next += step;
-    }
-    acc += seg;
   }
 }
 
@@ -571,8 +598,8 @@ export async function loadCity(renderer, url, version = '') {
   for (const m of [...cabs.meshes, ...mills.meshes]) group.add(m);
   const art = buildArt(data.art || []);
   group.add(art.group);
-  const bus = buildBus(data, { bridgeHeight });
-  const traffic = buildTraffic(data, { bridgeHeight });
+  const bus = buildBus(data);
+  const traffic = buildTraffic(data);
   group.add(traffic.group);
   bus.obstacleGap = traffic.gapAhead; // bussarna bromsar för bilar framför
   group.add(bus.group);
