@@ -352,8 +352,8 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
   }
   // ---------- Gångtrafikanter ----------
   // Går längs trottoaren fram till kantstenen, väntar tills det är grönt eller fritt, går över och vidare.
-  const PMAX = 380, XMAX = 260; // alla gående; högst XMAX vid övergångsställena
-  let pedMax = XMAX, sideMax = 120, sideN = 0;
+  const PMAX = 220, XMAX = 140; // alla gående; högst XMAX vid övergångsställena
+  let pedMax = XMAX, sideMax = 60, sideN = 0;
   const freeSlots = [];
   for (let i = PMAX - 1; i >= 0; i--) freeSlots.push(i);
   const peds = [];
@@ -548,6 +548,37 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
     freeSlots.push(p.slot);
     peds.splice(i, 1);
   }
+  const pgrid = new Map();
+  // Väj för andra gående: kliv åt sidan (helst åt höger) för mötande och korsande, sakta in bakom
+  // långsammare i samma riktning, och knuffa isär om två ändå hamnar för nära (t.ex. vid kantstenen).
+  function avoid(p, dt) {
+    p.dg ??= 0; p.hx ??= Math.sin(p.yaw); p.hz ??= Math.cos(p.yaw);
+    const rx = -p.hz, rz = p.hx; // höger
+    let want = 0, slow = 1, push = 0;
+    const gx = Math.floor(p.x / 3), gz = Math.floor(p.z / 3);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const o of pgrid.get((gx + a) * 100003 + gz + b) || []) {
+      if (o === p) continue;
+      const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz);
+      if (d > 3 || Math.abs(o.y - p.y) > 2) continue;
+      const al = dx * p.hx + dz * p.hz, lat = dx * rx + dz * rz;
+      if (d < 0.6) push += (Math.abs(lat) < 0.05 ? (p.slot < o.slot ? 1 : -1) : lat > 0 ? -1 : 1) * (0.6 - d);
+      // Exakt sida vid sida i samma riktning: den ena släpper efter
+      if (d < 0.6 && Math.abs(al) < 0.3 && (o.hx ?? 0) * p.hx + (o.hz ?? 0) * p.hz > 0.7 && p.slot < o.slot) slow = Math.min(slow, 0.4);
+      if (d < 0.6 && al > 0 && Math.abs(lat) < 0.5) slow = Math.min(slow, 0.3); // nästan krock: sakta in
+      if (al <= 0 || al > 2.6 || Math.abs(lat) > 0.75) continue;
+      const same = (o.hx ?? 0) * p.hx + (o.hz ?? 0) * p.hz;
+      if (same > 0.7) { if (al < 1.4) slow = Math.min(slow, Math.max(0, (al - 0.6) / 0.8)); } // i samma riktning: gå bakom
+      else {
+        want = lat > 0.15 ? -0.75 : 0.75; // mötande/korsande: kliv åt sidan, helst höger
+        if (same > -0.7 && lat > 0 && al < 1.6) slow = Math.min(slow, 0.15); // korsande från höger: vänta in
+      }
+    }
+    const lim = p.walker ? 0.5 : 0.9; // på trottoaren: inte ut i gatan
+    const target = Math.max(-lim, Math.min(lim, want + push * 2));
+    const rate = want || push ? 1.1 : 0.4;
+    p.dg += Math.max(-rate * dt, Math.min(rate * dt, target - p.dg));
+    p.slow = slow;
+  }
   function updatePeds(dt, cam) {
     for (const c of crossings) c.waiting = 0;
     // Nya gående vid övergångsställen nära kameran (tätare i centrum)
@@ -561,8 +592,12 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
     }
     if (cam) for (let k = 0; k < 3 && sideN < sideMax; k++) spawnWalker(cam);
     for (const p of peds) if (p.st === 1) p.path[p.seg].cross.waiting++;
+    // Gående väjer för varandra: rumsligt index (3 m rutor) över förra bildrutans positioner
+    pgrid.clear();
+    for (const p of peds) { const k = Math.floor(p.x / 3) * 100003 + Math.floor(p.z / 3); let l = pgrid.get(k); if (!l) pgrid.set(k, (l = [])); l.push(p); }
     for (let i = peds.length - 1; i >= 0; i--) {
       const p = peds[i];
+      avoid(p, dt);
       if (p.walker) {
         // Trottoargående: förläng vägen i förväg; försvinner när livet är slut och ingen ser på nära håll
         p.life -= dt;
@@ -581,7 +616,7 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
         if (p.wait > 0.8 && walk(A.cross) && safeToStep(A.cross)) { p.st = 2; p.on = A.cross; A.cross.on++; moving = true; }
       }
       if (moving) {
-        p.t += p.v * dt * (p.on && p.on.ctrl && !walk(p.on) ? 1.35 : 1); // skyndar sig när det slår om
+        p.t += p.v * p.slow * dt * (p.on && p.on.ctrl && !walk(p.on) ? 1.35 : 1); // skyndar sig när det slår om
         const segL = Math.hypot(B.x - A.x, B.z - A.z) || 0.01;
         if (p.t >= segL) {
           p.t -= segL; p.seg++;
@@ -593,8 +628,10 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
         }
       }
       const segL = Math.hypot(B.x - A.x, B.z - A.z) || 0.01, f = Math.min(1, p.t / segL);
-      p.x = A.x + (B.x - A.x) * f; p.y = A.y + (B.y - A.y) * f - (p.st === 2 ? 0.08 : 0); p.z = A.z + (B.z - A.z) * f;
-      const hx = B.x - A.x, hz = B.z - A.z;
+      const hx = B.x - A.x, hz = B.z - A.z, hl = Math.hypot(hx, hz) || 1;
+      if (hl > 0.1) { p.hx = hx / hl; p.hz = hz / hl; }
+      // Sidosteg: förskjutning åt höger om gångriktningen (negativt = vänster)
+      p.x = A.x + hx * f - p.hz * p.dg; p.y = A.y + (B.y - A.y) * f - (p.st === 2 ? 0.08 : 0); p.z = A.z + hz * f + p.hx * p.dg;
       if (hx * hx + hz * hz > 0.01) { const yw = Math.atan2(hx, hz); let d = yw - p.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); p.yaw += d * Math.min(1, dt * 8); }
       if (cam && Math.hypot(p.x - cam.x, p.z - cam.z) > 650) { removePed(i); continue; }
       if (moving) p.ph += dt * p.v * 4.4;
@@ -849,7 +886,7 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
       for (const c of cars.slice(n)) release(c);
       act = cars.slice(0, n); mesh.count = n;
       const vr = n < cars.length;
-      pedMax = vr ? 120 : XMAX; sideMax = vr ? 50 : 120;
+      pedMax = vr ? 70 : XMAX; sideMax = vr ? 30 : 60;
     },
     get active() { return act.length; },
     update(dt, buses, cam) {

@@ -249,12 +249,14 @@ linje, **C** växlar mellan vyn snett bakom och ovanför bussen och förarplatse
   väntar bilarna för den som står och ska gå (om bilen hinner stanna mjukt), och den gående kliver
   bara ut när ingen bil står på övergångsstället eller inte hinner stanna. Vid signal går de på grönt:
   i en ljuskorsning när vägen de korsar har rött. På esplanaderna går de över båda körbanorna i följd.
-  Upp till 260 gående vid övergångsställena inom 450 m från kameran (120 i VR). Bilarna kör inte ut på ett övergångsställe
+  Upp till 140 gående vid övergångsställena inom 450 m från kameran (70 i VR). Bilarna kör inte ut på ett övergångsställe
   om kön på andra sidan inte räcker fram. Bussarna stannar också för gående och rött.
-- **Gående på trottoarer:** upp till 120 gående (50 i VR) inom ~350 m från kameran promenerar på OSM:s
+- **Gående på trottoarer:** upp till 60 gående (30 i VR) inom ~350 m från kameran promenerar på OSM:s
   gång- och cykelvägar och på trottoarer längs gator som saknar inritad gångväg bredvid. Där en gångväg
   korsar en bilväg vänder de (gatan korsas bara vid övergångsställena). De försvinner först när de är
   längre bort än 70 m.
+- **Gående väjer för varandra:** mötande kliver åt sidan (helst åt höger), den som kommer ifatt någon
+  saktar in bakom, korsande väntar in den som kommer från höger, och två som ändå hamnar för nära knuffas isär.
 - **Inga stockningar:** en bil eller buss som stått still mer än 10 s utan rött, gående eller väntan
   vid en korsning kryper sakta fram i kön. En buss som stått still länge väntar inte heller på bilar
   som själva står stilla i en korsning.
