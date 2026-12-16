@@ -5,7 +5,7 @@ const gy = (x, z) => Math.max(0, groundAt(x, z));
 // Gatlyktor och parkerade bilar i centrum (instansierade, få trianglar).
 
 function paint(g, hex) {
-  const c = new THREE.Color(hex).convertSRGBToLinear();
+  const c = new THREE.Color(hex);
   g = g.toNonIndexed();
   const a = new Float32Array(g.attributes.position.count * 3);
   for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; }

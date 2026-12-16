@@ -10,13 +10,13 @@ import { localToSweref } from '../src/geo.js';
 const STAC_BILD = 'https://api.lantmateriet.se/stac-bild/v1';
 const STAC_HOJD = 'https://api.lantmateriet.se/stac-hojd/v1';
 
-const auth = () => {
+export const auth = () => {
   const user = process.env.LM_USER, pass = process.env.LM_PASS;
   return user && pass ? { Authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') } : null;
 };
 
 // Affin avbildning lokala koordinater ↔ SWEREF 99 TM, anpassad över området (fel < några cm)
-function swerefAffine(ORIGIN, LIM) {
+export function swerefAffine(ORIGIN, LIM) {
   const pts = [];
   for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
     const x = LIM.x0 + ((LIM.x1 - LIM.x0) * i) / 8, z = LIM.z0 + ((LIM.z1 - LIM.z0) * j) / 8;
@@ -38,7 +38,7 @@ function swerefAffine(ORIGIN, LIM) {
   };
 }
 
-async function stacSearch(base, body) {
+export async function stacSearch(base, body) {
   const out = [];
   let req = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ limit: 200, ...body }) };
   let url = `${base}/search`;
@@ -51,12 +51,12 @@ async function stacSearch(base, body) {
   return out;
 }
 
-function llBox(ORIGIN, LIM) {
+export function llBox(ORIGIN, LIM) {
   const R = 6378137, kx = (Math.PI / 180) * R * Math.cos((ORIGIN.lat * Math.PI) / 180), kz = (Math.PI / 180) * R;
   return [ORIGIN.lon + LIM.x0 / kx, ORIGIN.lat - LIM.z1 / kz, ORIGIN.lon + LIM.x1 / kx, ORIGIN.lat - LIM.z0 / kz];
 }
 
-const pip = (x, z, r) => {
+export const pip = (x, z, r) => {
   let c = false;
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
     const [xi, zi] = r[i], [xj, zj] = r[j];
@@ -64,7 +64,7 @@ const pip = (x, z, r) => {
   }
   return c;
 };
-const edgeDist = (x, z, r) => {
+export const edgeDist = (x, z, r) => {
   let d = Infinity;
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
     const a = r[j], b = r[i], dx = b[0] - a[0], dz = b[1] - a[1], L = dx * dx + dz * dz || 1;
@@ -73,12 +73,12 @@ const edgeDist = (x, z, r) => {
   }
   return d;
 };
-const bboxOf = (r) => {
+export const bboxOf = (r) => {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const [x, z] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   return { x0, x1, z0, z1 };
 };
-const keyOf = (b) => { const c = bboxOf(b.r); return `${Math.round((c.x0 + c.x1) * 5)},${Math.round((c.z0 + c.z1) * 5)}`; };
+export const keyOf = (b) => { const c = bboxOf(b.r); return `${Math.round((c.x0 + c.x1) * 5)},${Math.round((c.z0 + c.z1) * 5)}`; };
 const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 
 async function loadCache(file) { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } }

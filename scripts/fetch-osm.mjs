@@ -10,6 +10,9 @@ import { loadDTM } from './lm-dtm.mjs';
 import { artPhotos } from './art-photos.mjs';
 import { buildOrtho } from './ortho.mjs';
 import { roofsFromOrtho, heightsFromLaser } from './lm-buildings.mjs';
+import { roofsFromLaser } from './lm-roofs.mjs';
+import { buildLmOrtho } from './lm-ortho.mjs';
+import { treesFromLaser } from './lm-trees.mjs';
 
 // Lantmäteriets steg får inte stoppa hela körningen: vid fel används OSM/AWS-data i stället
 async function lmTry(name, fn, fallback = 0) {
@@ -577,6 +580,7 @@ if (missing.length) console.log('  ej hittade:', missing.join(', '));
   const lmCache = new URL('./.cache/lm/', import.meta.url);
   await lmTry('Ortofoto', () => roofsFromOrtho({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   await lmTry('Laserdata', () => heightsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
+  await lmTry('Takytor', () => roofsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   for (const b of out.buildings) { delete b._own; delete b._rs; }
   // Största hallen på Volvo får skylt, högsta huset på NUS helikopterplatta och skylt
   const inArea = (n) => out.buildings.filter((b) => b.ar === n);
@@ -1084,6 +1088,9 @@ out.mills = data.elements.filter((e) => e.type === 'node' && e.tags?.man_made ==
   out.art = tour;
   const nPh = await artPhotos(tour, { cacheDir: new URL('./.cache/', import.meta.url), proj });
   console.log(`  foton från Wikimedia Commons: ${nPh}`);
+  // Verkliga träd ur laserdata ersätter de karterade och gissade
+  out.ortho2 = (await lmTry('Markfoto', () => buildLmOrtho({ ORIGIN, ortho: out.ortho, outDir: new URL('../data/ortho/', import.meta.url) }), null)) || undefined;
+  await lmTry('Träd', () => treesFromLaser({ ORIGIN, LIM, data: out, cacheDir: new URL('./.cache/lm/', import.meta.url) }));
   // Fri sikt: inga träd inom 9 m från ett konstverk (Heart of trees har egna träd i modellen)
   const kept = [];
   let removed = 0;

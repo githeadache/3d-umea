@@ -195,3 +195,68 @@ vec3 cls(sampler2D t, vec2 uv, vec3 mean, vec3 sat, float k) {
   };
   return mat;
 }
+
+// ---------- Lantmäteriets ortofoto som mark ----------
+// Grundbilden (≈ 1,6 m/pixel) ligger på hela terrängen. Runt kameran läggs skarpa rutor
+// (≈ 0,2 m/pixel) ovanpå, som laddas och släpps efter hand.
+export function orthoMaterial(map, renderer, { side = THREE.FrontSide, rect = null } = {}) {
+  const detail = (orthoMaterial._d ||= (() => { const t = new THREE.CanvasTexture(detailCanvas()); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); return t; })());
+  const mat = new THREE.MeshLambertMaterial({ map, side });
+  mat.userData.fade = { value: rect ? 0 : 1 };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uDetail: { value: detail }, uRect: { value: new THREE.Vector4(...(rect || [0, 0, 1, 1])) }, uFade: mat.userData.fade });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vW;\nuniform sampler2D uDetail;\nuniform vec4 uRect;\nuniform float uFade;')
+      .replace('#include <map_fragment>', `
+  ${rect ? 'vec2 tuv = (vW - uRect.xy) / uRect.zw; if (tuv.x < 0.0 || tuv.y < 0.0 || tuv.x >= 1.0 || tuv.y >= 1.0) discard; tuv.y = 1.0 - tuv.y;' : 'vec2 tuv = vMapUv;'}
+  vec3 ph = texture2D(map, tuv).rgb;
+  // Flygbilden har redan sol och skugga i sig; bara de blå skuggorna neutraliseras lite
+  float pl = dot(ph, vec3(0.2126, 0.7152, 0.0722));
+  ph = mix(ph, vec3(pl) * vec3(1.03, 1.0, 0.94), 0.45 * (1.0 - smoothstep(0.02, 0.10, pl)));
+  ph *= mix(1.55, 0.92, smoothstep(0.015, 0.14, pl)); // lyft de inbakade skuggorna
+  float dist = length(vW - cameraPosition.xz) + abs(cameraPosition.y - 10.0) * 0.5;
+  float near = 1.0 - smoothstep(15.0, 220.0, dist);
+  float veg = smoothstep(1.02, 1.2, ph.g / max(max(ph.r, ph.b), 0.001));
+  float d = texture2D(uDetail, vW / 3.1).r * 0.55 + texture2D(uDetail, vW / 0.9 + 0.37).r * 0.45;
+  diffuseColor.rgb *= ph * mix(1.0, 1.0 + (d - 0.5) * mix(0.9, 1.7, veg), near);
+  // Tonar in med ett prickmönster: materialet måste vara ogenomskinligt för att hamna under vägarna
+  if (uFade < 0.999 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) > uFade) discard;`);
+  };
+  mat.customProgramCacheKey = () => 'orto' + (rect ? 'R' : 'B');
+  return mat;
+}
+
+export function orthoTiles(meta, dir, version, renderer, makeGeometry, prepare) {
+  const group = new THREE.Group(); group.name = 'ortofoto'; group.userData.noExport = true;
+  const w = meta.sx / meta.nx, h = meta.sz / meta.nz, tiles = [];
+  for (let j = 0; j < meta.nz; j++) for (let i = 0; i < meta.nx; i++) tiles.push({ i, j, x: meta.x0 + i * w, z: meta.z0 + j * h, mesh: null, busy: false });
+  const loader = new THREE.TextureLoader();
+  let busy = 0;
+  return {
+    group, tiles,
+    update(pos, radius) {
+      const now = performance.now(), dt = Math.min(0.5, (now - (this.last || now)) / 1000); this.last = now;
+      const want = [];
+      for (const t of tiles) {
+        t.d = Math.hypot(Math.max(t.x - pos.x, 0, pos.x - t.x - w), Math.max(t.z - pos.z, 0, pos.z - t.z - h));
+        if (t.mesh) {
+          if (t.d > radius + 250) { group.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.map.dispose(); t.mesh.material.dispose(); t.mesh = null; } else {
+            const f = t.mesh.material.userData.fade; if (f.value < 1) f.value = Math.min(1, f.value + dt * 2);
+          }
+        } else if (t.d < radius && !t.busy && !t.failed) want.push(t);
+      }
+      if (busy >= 2 || !want.length) return;
+      want.sort((a, b) => a.d - b.d);
+      const t = want[0]; t.busy = true; busy++;
+      loader.loadAsync(new URL(`t_${t.i}_${t.j}.webp`, dir).href + version).then((tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        const mat = orthoMaterial(tex, renderer, { rect: [t.x, t.z, w, h] });
+        t.mesh = prepare(new THREE.Mesh(makeGeometry(t.x, t.z, t.x + w, t.z + h), mat));
+        group.add(t.mesh);
+      }).catch(() => { t.failed = true; }).finally(() => { t.busy = false; busy--; });
+    },
+  };
+}

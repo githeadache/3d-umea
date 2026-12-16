@@ -80,7 +80,7 @@ class Track {
 
 // ---------- Modeller ----------
 function paint(g, hex) {
-  const c = new THREE.Color(hex).convertSRGBToLinear();
+  const c = new THREE.Color(hex);
   g = g.index ? g.toNonIndexed() : g;
   const a = new Float32Array(g.attributes.position.count * 3);
   for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; }
@@ -200,7 +200,7 @@ function buildRibbons(lines) {
   const pos = [], col = [], lat = [], lid = [];
   const W = 0.7;
   lines.forEach((ln, li) => {
-    const c = new THREE.Color(ln.col).convertSRGBToLinear();
+    const c = new THREE.Color(ln.col);
     for (const tr of ln.tracks) {
       const n = tr.center.length;
       const raw = tr.center.map((p) => { const s = [...cells.get(key(p[0], p[1]))].sort((a, b) => a - b); return (s.indexOf(li) - (s.length - 1) / 2) * (W + 0.15); });
@@ -252,6 +252,7 @@ export function buildBus(data) {
   if (!lines.length) return { group, lines, update() {}, ride() {}, stopRide() {}, riding: false };
   const colors = Object.fromEntries(lines.map((l) => [l.ref, l.col]));
   const ribbons = buildRibbons(lines);
+  ribbons.visible = false; // L visar linjerna
   group.add(ribbons);
   const stopMeshes = buildStops(data.busStops || [], colors);
   for (const m of stopMeshes) group.add(m);
@@ -347,7 +348,7 @@ export function buildBus(data) {
     return null;
   }
   const sys = {
-    group, lines, buses, riding: null, linesVisible: true, view: 'chase', cam: new THREE.Vector3(), camYaw: 0, camFresh: true,
+    group, lines, buses, riding: null, linesVisible: false, view: 'chase', cam: new THREE.Vector3(), camYaw: 0, camFresh: true,
     events: [],
     update(dt) {
       this.events.length = 0;
@@ -367,6 +368,7 @@ export function buildBus(data) {
       body.instanceMatrix.needsUpdate = true; band.instanceMatrix.needsUpdate = true;
       if (band.instanceColor) band.instanceColor.needsUpdate = true;
     },
+    setVisible(v) { body.visible = band.visible = v; },
     setLinesVisible(v) { this.linesVisible = v; ribbons.visible = v; },
     // Åk med: välj linje (index), åker med den buss på linjen som är närmast punkten p
     ride(li, p) {

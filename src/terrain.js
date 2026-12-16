@@ -36,6 +36,19 @@ export function terrainGeometry() {
   g.computeVertexNormals();
   return g;
 }
+// Del av terrängen som täcker en ruta (samma hörn och trianglar som helheten)
+export function terrainPatch(x0, z0, x1, z1) {
+  const c = (v, n) => Math.max(0, Math.min(n - 1, v)), i0 = c(Math.floor((x0 - T.x0) / T.step), T.nx), i1 = c(Math.ceil((x1 - T.x0) / T.step), T.nx), j0 = c(Math.floor((z0 - T.z0) / T.step), T.nz), j1 = c(Math.ceil((z1 - T.z0) / T.step), T.nz);
+  const w = i1 - i0 + 1, pos = [], nor = [], uv = [], idx = [], H = (i, j) => T.h[c(j, T.nz) * T.nx + c(i, T.nx)] / 10;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const x = T.x0 + i * T.step, z = T.z0 + j * T.step, nx = H(i - 1, j) - H(i + 1, j), nz = H(i, j - 1) - H(i, j + 1), L = Math.hypot(nx, 2 * T.step, nz);
+    pos.push(x, H(i, j), z); nor.push(nx / L, (2 * T.step) / L, nz / L); uv.push(...groundUv(x, z));
+  }
+  for (let j = 0; j < j1 - j0; j++) for (let i = 0; i < i1 - i0; i++) { const a = j * w + i, b = a + 1, d = a + w, e = d + 1; idx.push(a, d, b, b, d, e); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  return g;
+}
 export const hasTerrain = () => !!T;
 
 // Texturkoordinat i satellitbilden (data/ground.jpg täcker terrängrutnätet)

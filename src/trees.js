@@ -18,7 +18,7 @@ const NEAR_R = 230, REFILL = 30;
 // ---------- Geometrihjälp ----------
 const noise = (x, y, z) =>
   (Math.sin(x * 1.9 + y * 0.7) * Math.cos(z * 1.6 - y * 1.1) + Math.sin(x * 3.7 - z * 2.9 + y * 2.3) * 0.5) / 1.5;
-const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+const C = (hex) => new THREE.Color(hex);
 
 // leaf: 0 stam/gren, 1 lövkrona, 2 barr (årstiderna färgar efter den)
 function finish(g, colors, keepUV = false, leaf = 0) {
@@ -130,7 +130,7 @@ function limb(x0, y0, z0, x1, y1, z1, r0, r1, seg, hseg, colorAt, bend = null) {
   g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   return finish(g, col);
 }
-const solid = (hex, dark = 0.75) => { const a = C(hex), b = a.clone().multiplyScalar(dark), c = new THREE.Color(); return (t) => c.copy(b).lerp(a, t); };
+const solid = (hex, dark = 0.75) => { const a = C(hex).multiplyScalar(0.6), b = a.clone().multiplyScalar(dark), c = new THREE.Color(); return (t) => c.copy(b).lerp(a, t); };
 // Björkbark: krithvit med vågräta svarta streck (lenticeller), mörk skrovlig bas som ger
 // sig upp i svarta fläckar, och svarta "ögon" där grenar suttit
 const birchBark = (seed = 0) => {
@@ -175,11 +175,13 @@ function tier(y, h, r, seg, seed, top, bot, hseg = 2) {
 }
 
 // ---------- Modeller ----------
-function crownOf(c, y0, y1, rad, top, bot) { return { c, y0, y1, rad, top: C(top), bot: C(bot) }; }
+// Verkliga lövkronor är mörka och dova (albedo runt 5–10 %)
+const LEAF = (hex) => { const c = C(hex), l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; return c.lerp(new THREE.Color(l, l, l), 0.18).multiplyScalar(0.46); };
+function crownOf(c, y0, y1, rad, top, bot) { return { c, y0, y1, rad, top: LEAF(top), bot: LEAF(bot) }; }
 
 function spruce(hi) {
   const parts = [limb(0, 0, 0, 0, 3, 0, 0.3, 0.2, hi ? 6 : 4, 1, solid('#66503c'))];
-  const top = C('#3c6640'), bot = C('#1d3622');
+  const top = LEAF('#55764f'), bot = LEAF('#2f4a34');
   const N = hi ? 6 : 3;
   for (let i = 0; i < N; i++) {
     const t = i / N, y = 1.6 + t * 10.5, r = 3.1 * (1 - t * 0.82), h = (12.5 / N) * 1.55;
@@ -188,7 +190,7 @@ function spruce(hi) {
   return merge(parts);
 }
 function pine(hi) {
-  const bark = (t) => C('#7a4a2c').lerp(C('#b0663a'), t);
+  const bark = (t) => C('#4a3a30').lerp(C('#8a5a3e'), t);
   const parts = [limb(0, 0, 0, 0.3, 11.5, 0.1, 0.32, 0.16, hi ? 6 : 4, hi ? 3 : 1, bark)];
   const cr = crownOf([0.2, 11.3, 0], 9.6, 13, 3.4, '#4e6e3a', '#22381f');
   cr.ever = true;

@@ -976,6 +976,8 @@ export function buildTraffic(data, { density = 1 / 280, max = 325 } = {}) {
       pedMax = vr ? 70 : XMAX; sideMax = vr ? 30 : 60;
     },
     get active() { return act.length; },
+    // Trafiken av: bilar och gående döljs, trafikljusen står kvar
+    setVisible(v) { mesh.visible = v; pedGroup.visible = v; },
     update(dt, buses, cam) {
       camPos = cam || null;
       T += dt;

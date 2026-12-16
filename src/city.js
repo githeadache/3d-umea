@@ -9,8 +9,8 @@ import { profiles } from './bridges.js';
 import { buildLamps, buildCars, buildCabs, buildMills, buildPortals, buildFurniture, buildHedges } from './props.js';
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
-import { groundMaterial } from './ground.js';
-import { setTerrain, groundAt, terrainGeometry, hasTerrain, groundUv } from './terrain.js';
+import { groundMaterial, orthoMaterial, orthoTiles } from './ground.js';
+import { setTerrain, groundAt, terrainGeometry, terrainPatch, hasTerrain, groundUv } from './terrain.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
 // varandra. Djupbufferten kan inte skilja dem på avstånd (z-fighting = flimmer),
@@ -25,6 +25,7 @@ function flatMat(mat, order, mesh) {
   mat.polygonOffsetFactor = -2;
   mat.polygonOffsetUnits = -8;
   mesh.renderOrder = order;
+  mesh.userData.noCast = true; // ligger på marken
   return mesh;
 }
 const gy = (x, z) => Math.max(0, groundAt(x, z));
@@ -224,7 +225,7 @@ function buildFlat(polys, y, colorOf, drape = true, uvOf = null) {
         holes.map((h) => h.map((v) => new THREE.Vector2(v[0], v[1]))),
       );
     } catch { return; }
-    c.set(colorOf(p, i)).convertSRGBToLinear();
+    c.set(colorOf(p, i));
     const uvf = uvOf ? uvOf(p, ring) : null;
     const fixed = p.y != null || !drape;
     const hy = (v) => (p.y != null ? p.y + y : !drape ? y : gy(v[0], v[1]) + y);
@@ -336,12 +337,12 @@ function buildLines(data) {
   const railG = { pos: [], nor: [], col: [] };
   const marks = { pos: [], nor: [], col: [] };
   const bridge = { pos: [], nor: [], col: [] };
-  const asphalt = new THREE.Color('#4a4d52').convertSRGBToLinear();
-  const minor = new THREE.Color('#5e6064').convertSRGBToLinear();
-  const path = new THREE.Color('#b8ab94').convertSRGBToLinear();
-  const stone = new THREE.Color('#b3aca0').convertSRGBToLinear();
-  const rail = new THREE.Color('#5a4a40').convertSRGBToLinear();
-  const white = new THREE.Color('#e8e8e2').convertSRGBToLinear();
+  const asphalt = new THREE.Color('#4a4d52');
+  const minor = new THREE.Color('#5e6064');
+  const path = new THREE.Color('#8d877c');
+  const stone = new THREE.Color('#98938a');
+  const rail = new THREE.Color('#5f5a54');
+  const white = new THREE.Color('#e8e8e2');
   const pillars = [];
 
   // Ordning inom meshen = ritordning: gångvägar först, stora vägar sist (överst)
@@ -359,7 +360,7 @@ function buildLines(data) {
   }
   // Övergångsställen: zebrarandor i vägens riktning, 0,5 m breda och 3 m långa med 0,5 m mellanrum,
   // kritvita så att de syns på håll. Vid signalreglerade dessutom en stopplinje före på var sida.
-  const zebra = new THREE.Color('#ffffff').convertSRGBToLinear();
+  const zebra = new THREE.Color('#ffffff');
   const xs = data.crossings || [];
   for (let i = 0; i < xs.length; i += 5) {
     const x = xs[i], z = xs[i + 1], a = xs[i + 3] / 100, w = xs[i + 4] / 10;
@@ -379,7 +380,7 @@ function buildLines(data) {
 
   // Broar och påfartsbankar ur höjdprofilerna (bridges.js). Banken ritas där vägen ligger mer än
   // 0,4 m över marken; lägre än så syns vägen på marken under.
-  const bank = new THREE.Color('#6b7350').convertSRGBToLinear();
+  const bank = new THREE.Color('#4b5438');
   for (const pr of profiles(data).list) {
     const c = pr.rail ? rail : pr.k === 'pedestrian' ? stone : pr.w >= 8 ? asphalt : pr.w >= 4 ? minor : path;
     const n = pr.x.length, show = (q) => pr.br[q] || pr.y[q] - pr.g[q] > 0.42;
@@ -450,9 +451,14 @@ export async function loadCity(renderer, url, version = '') {
   const res = await fetch(url + version);
   const data = await res.json();
   // Satellitbild som mark (Sentinel-2 cloudless 2016, EOX, CC BY 4.0)
-  let groundTex = null;
+  // eller Lantmäteriets ortofoto (data/ortho, se scripts/lm-ortho.mjs) om det finns
+  let groundTex = null, photo = false;
+  if (data.ortho2) {
+    groundTex = await new THREE.TextureLoader().loadAsync(new URL('ortho/base.webp', url).href + version).catch(() => null);
+    photo = !!groundTex;
+  }
   if (data.ortho) {
-    groundTex = await new THREE.TextureLoader().loadAsync(new URL('ground.jpg', url).href + version).catch(() => null);
+    groundTex ||= await new THREE.TextureLoader().loadAsync(new URL('ground.jpg', url).href + version).catch(() => null);
     if (groundTex) {
       groundTex.colorSpace = THREE.SRGBColorSpace;
       groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -462,15 +468,21 @@ export async function loadCity(renderer, url, version = '') {
   const group = new THREE.Group();
 
   const b = data.bounds;
+  const mkGround = (side) => (photo ? orthoMaterial(groundTex, renderer, { side }) : groundMaterial(groundTex, data, renderer, side));
+  let sharp = null;
   setTerrain(data.terrain);
   if (hasTerrain()) {
     // Stadsmark i datans område, omgiven av en sluttande kant ut mot horisonten
     const t = terrainGeometry();
-    const groundMat = groundTex ? groundMaterial(groundTex, data, renderer) : new THREE.MeshLambertMaterial({ color: '#8a8b7d' });
+    const groundMat = groundTex ? mkGround(THREE.FrontSide) : new THREE.MeshLambertMaterial({ color: '#8a8b7d' });
     const terrain = new THREE.Mesh(t, groundMat);
-    terrain.renderOrder = LAYER.ground; terrain.userData.keep = true;
+    terrain.renderOrder = LAYER.ground; terrain.userData.keep = true; terrain.userData.noCast = true; terrain.userData.flat = photo;
     group.add(terrain);
-    group.add(apron(data.terrain, groundTex, groundTex && groundMaterial(groundTex, data, renderer, THREE.DoubleSide)));
+    group.add(apron(data.terrain, groundTex, groundTex && mkGround(THREE.DoubleSide)));
+    if (photo) {
+      sharp = orthoTiles(data.ortho2, new URL('ortho/', url), version, renderer, terrainPatch, (m) => { snowAll(m); return flatMat(m.material, LAYER.ground + 0.5, m); });
+      group.add(sharp.group);
+    }
   } else {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#6d7a5a' }));
     ground.renderOrder = LAYER.ground;
@@ -480,7 +492,7 @@ export async function loadCity(renderer, url, version = '') {
   // Med satellitbild syns gräs och skog redan i marken; då ritas bara idrottsplaner
   // Gräsytor och parker ritas alltid med grästextur (satellitbilden är för suddig i staden);
   // skog syns i satellitbilden
-  const greenPolys = groundTex ? data.green.filter((p) => p.k !== 'wood') : data.green;
+  const greenPolys = photo ? [] : groundTex ? data.green.filter((p) => p.k !== 'wood') : data.green;
   const greenGeo = buildFlat(greenPolys, 0.08, (p, i) => (p.k === 'wood' ? '#3f5e37' : p.p ? '#9cc27f' : ['#d8ddd0', '#e2e5da', '#d0d6c8'][i % 3]), true, () => (v) => [v[0] / 6, v[1] / 6]);
   const green = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true, map: tex(grassCanvas(), renderer) }));
   group.add(flatMat(green.material, LAYER.green, green));
@@ -498,7 +510,7 @@ export async function loadCity(renderer, url, version = '') {
     return (v) => { const dx = v[0] - o[0], dz = v[1] - o[1]; return [(dx * ux + dz * uz) / 2.5, (-dx * uz + dz * ux) / 16]; };
   };
   const squareUv = () => (v) => [v[0] / 4, v[1] / 4];
-  if (data.urban?.length) {
+  if (data.urban?.length && !photo) {
     const u = buildUrban(data.urban, renderer);
     u.userData.noExport = true; // ritas helt i shader (masker); i exporten syns marktexturen i stället
     group.add(flatMat(u.material, LAYER.urban, u));
@@ -522,7 +534,30 @@ export async function loadCity(renderer, url, version = '') {
     group.add(flatMat(pool.material, LAYER.water + 0.5, pool));
   }
   const waterGeo = buildFlat(data.water, Y.water, () => '#ffffff', false);
-  const water = new THREE.Mesh(waterGeo, new THREE.MeshPhongMaterial({ color: '#3b6f8f', specular: '#9fc4dd', shininess: 60 }));
+  const water = new THREE.Mesh(waterGeo, new THREE.MeshPhongMaterial({ color: '#22404d', specular: '#8fa9b8', shininess: 90 }));
+  // Krusningar och himlen speglad efter blickvinkeln
+  const waterTime = { value: 0 };
+  water.material.onBeforeCompile = (sh) => {
+    sh.uniforms.uT = waterTime;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vWp; uniform float uT;
+float wh(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float wn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wh(i), wh(i + vec2(1, 0)), f.x), mix(wh(i + vec2(0, 1)), wh(i + vec2(1, 1)), f.x), f.y); }
+float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.31 - uT * vec2(0.12, 0.2)) * 0.9 + wn(p * 0.07 + uT * 0.05) * 1.4; }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  vec3 toC = cameraPosition - vWp; float wd = length(toC);
+  float wk = 0.16 / (1.0 + wd / 180.0);
+  float w0 = wave(vWp.xz); vec3 wNor = normalize(vec3((w0 - wave(vWp.xz + vec2(0.35, 0.0))) * wk * 3.0, 1.0, (w0 - wave(vWp.xz + vec2(0.0, 0.35))) * wk * 3.0));
+  normal = normalize((viewMatrix * vec4(wNor, 0.0)).xyz);`)
+      .replace('#include <opaque_fragment>', `
+  float wf = 0.03 + 0.97 * pow(1.0 - clamp(dot(normalize(toC), wNor), 0.0, 1.0), 5.0);
+  vec3 wr = reflect(-normalize(toC), wNor);
+  outgoingLight = mix(outgoingLight * (0.85 + 0.3 * wn(vWp.xz * 0.012)), mix(vec3(0.52, 0.64, 0.76), vec3(0.16, 0.31, 0.55), clamp(wr.y * 1.6, 0.0, 1.0)), clamp(wf + 0.10, 0.0, 0.85));
+  #include <opaque_fragment>`);
+  };
+  water.material.customProgramCacheKey = () => 'vatten';
   // Vinter: älven isbelagd
   water.material.userData.snowMode = 'flat'; water.material.userData.snowAmount = 0.82;
   group.add(flatMat(water.material, LAYER.water, water));
@@ -578,7 +613,7 @@ export async function loadCity(renderer, url, version = '') {
         ng.setAttribute(name, new THREE.BufferAttribute(dst, n, attr.normalized));
       }
       const part = new THREE.Mesh(ng, m.material);
-      part.renderOrder = m.renderOrder;
+      part.renderOrder = m.renderOrder; part.userData.noCast = m.userData.noCast;
       tile.group.add(part);
     }
     group.remove(m); g0.dispose(); if (g !== g0) g.dispose();
@@ -588,6 +623,7 @@ export async function loadCity(renderer, url, version = '') {
   group.add(nearTrees.group);
   const setView = (pos, dist) => {
     nearTrees.update(pos);
+    sharp?.update(pos, Math.min(dist, dist > 1200 ? 650 : 350));
     for (const t of tiles.values()) {
       const dx = Math.max(t.x0 - pos.x, 0, pos.x - t.x0 - t.size), dz = Math.max(t.z0 - pos.z, 0, pos.z - t.z0 - t.size);
       t.group.visible = Math.hypot(dx, dz) < dist;
@@ -609,12 +645,21 @@ export async function loadCity(renderer, url, version = '') {
   group.add(traffic.group);
   bus.obstacleGap = traffic.gapAhead; // bussarna bromsar för bilar framför
   group.add(bus.group);
-  const update = (t) => { boats.update(t); mills.update(t); };
+  const update = (t) => { waterTime.value = t % 3600; boats.update(t); mills.update(t); };
+  // Trafiken (rullande och parkerade bilar, bussar, gående) av/på. Åker man buss syns bussarna ändå.
+  const parked = [];
+  group.traverse((o) => { if (o.name === 'bilar') parked.push(o); });
+  const setTraffic = (on, riding) => {
+    for (const m of parked) m.visible = on;
+    traffic.setVisible(on);
+    bus.setVisible?.(on || riding);
+    bus.obstacleGap = on ? traffic.gapAhead : null;
+  };
   snowAll(group);
   const minimap = createMinimap(data, bus);
 
   return {
-    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setView, tiles: tiles.size, art: data.art || [],
+    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setTraffic, setView, tiles: tiles.size, art: data.art || [],
     nearTrees, bus, traffic, minimap, meta: { origin: data.origin, bounds: data.bounds, terrain: { level: data.terrain?.level } }, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
   };
 }
@@ -631,7 +676,7 @@ function apron(t, tex, gmat) {
   const avg = edge.reduce((s, v) => s + v, 0) / edge.length;
   const cx = x0 + (nx - 1) * step / 2, cz = z0 + (nz - 1) * step / 2;
   const pos = [], col = [], uvs = [];
-  const inner = new THREE.Color('#8a8b7d').convertSRGBToLinear(), outer = new THREE.Color('#6d7a5a').convertSRGBToLinear();
+  const inner = new THREE.Color('#8a8b7d'), outer = new THREE.Color('#6d7a5a');
   const P = loop.map(([i, j], k) => {
     const x = x0 + i * step, z = z0 + j * step;
     return { a: [x, edge[k], z], b: [cx + (x - cx) * 4, avg * 0.6, cz + (z - cz) * 4] };

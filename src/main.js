@@ -18,6 +18,14 @@ const SPAWN = { x: 0, y: 35, z: 0, yaw: Math.PI }; // över Rådhustorget, nosen
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
+// Tonmappning som bara trycker ihop högdagrarna (behåller färgerna)
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.05;
+// Skuggor på dator (inte VR/mobil). Solen står stilla, så skuggkartan ritas om bara när man flyttat sig.
+const SHADOWS = !matchMedia('(pointer: coarse)').matches && new URLSearchParams(location.search).get('skugga') !== '0';
+renderer.shadowMap.enabled = SHADOWS;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local');
 renderer.xr.setFoveation?.(1);
@@ -44,8 +52,29 @@ applyView();
 const hemi = new THREE.HemisphereLight('#dfeeff', '#6b6a55', 1.6);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight('#fff4e0', 2.2);
-sun.position.set(-0.5, 0.8, 0.6);
-scene.add(sun);
+scene.add(sun, sun.target);
+const SH_R = 420; // skuggor inom så många meter
+if (SHADOWS) {
+  sun.castShadow = true;
+  Object.assign(sun.shadow.camera, { left: -SH_R, right: SH_R, top: SH_R, bottom: -SH_R, near: 100, far: 2400 });
+  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.25;
+}
+const sunDir = new THREE.Vector3(0.55, 0.515, 0.657), shAt = new THREE.Vector3(1e9, 0, 0);
+let shAge = 0;
+function updateShadow(pos, dt) {
+  if (!SHADOWS) return;
+  const on = !renderer.xr.isPresenting;
+  if (sun.castShadow !== on) sun.castShadow = on;
+  shAge += dt;
+  if (!on || (shAt.distanceTo(pos) < 60 && shAge < 4)) return;
+  shAge = 0; shAt.copy(pos);
+  // Centrera framför kameran, på marknivå
+  const x = pos.x - Math.sin(rig.rotation.y) * SH_R * 0.55, z = pos.z - Math.cos(rig.rotation.y) * SH_R * 0.55, y = gy(x, z);
+  sun.target.position.set(x, y, z); sun.target.updateMatrixWorld();
+  sun.position.set(x, y, z).addScaledVector(sunDir, 1200);
+  renderer.shadowMap.needsUpdate = true;
+}
 
 // Himmelskupol med gradient (följer kameran)
 const skyDome = new THREE.Mesh(
@@ -55,7 +84,7 @@ const skyDome = new THREE.Mesh(
     uniforms: { top: { value: new THREE.Color('#4f86c6') }, horizon: { value: SKY }, sunDir: { value: new THREE.Vector3(-0.5, 0.8, 0.6).normalize() }, sunCol: { value: new THREE.Color('#fff4e0') }, glow: { value: 0 } },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     // Solskenet (glow) syns bara när solen står lågt (vinter)
-    fragmentShader: 'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol; uniform float glow; varying vec3 vP; void main(){ vec3 d = normalize(vP); float h = clamp(d.y * 2.2, 0.0, 1.0); vec3 c = mix(horizon, top, h); float s = max(dot(d, sunDir), 0.0); c += sunCol * glow * (pow(s, 900.0) * 1.6 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.18); gl_FragColor = vec4(c, 1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol; uniform float glow; varying vec3 vP; void main(){ vec3 d = normalize(vP); float h = clamp(d.y * 2.2, 0.0, 1.0); vec3 c = mix(horizon, top, h); float s = max(dot(d, sunDir), 0.0); c += sunCol * glow * (pow(s, 900.0) * 1.6 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.18); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}',
   }),
 );
 skyDome.renderOrder = -10;
@@ -63,8 +92,8 @@ scene.add(skyDome);
 
 // Ljus per årstid. Vinter: låg sol i söder (~7° över horisonten), varmt ljus, grå himmel och dis.
 const LIGHT = {
-  summer: { sky: '#b9d3e6', top: '#4f86c6', hemiSky: '#dfeeff', hemiGround: '#6b6a55', hemi: 1.6, sun: '#fff4e0', sunI: 2.2, dir: [-0.5, 0.8, 0.6], glow: 0, haze: 1 },
-  autumn: { sky: '#c4d2dc', top: '#5f88b8', hemiSky: '#e6ebf0', hemiGround: '#6b6250', hemi: 1.5, sun: '#ffe7c4', sunI: 2.0, dir: [-0.6, 0.45, 0.8], glow: 0.3, haze: 0.85 },
+  summer: { sky: '#b9d3e6', top: '#4f86c6', hemiSky: '#dfeeff', hemiGround: '#6b6a55', hemi: 1.35, sun: '#fff0d8', sunI: 3.1, dir: [0.55, 0.515, 0.657], glow: 0, haze: 1 },
+  autumn: { sky: '#c4d2dc', top: '#5f88b8', hemiSky: '#e6ebf0', hemiGround: '#6b6250', hemi: 1.5, sun: '#ffe7c4', sunI: 2.6, dir: [0.6, 0.4, 0.72], glow: 0.3, haze: 0.85 },
   winter: { sky: '#c3c8cd', top: '#8a97a6', hemiSky: '#d3d9e0', hemiGround: '#8c929a', hemi: 1.35, sun: '#ffc896', sunI: 1.5, dir: [0.35, 0.13, 1], glow: 1, haze: 0.55 },
 };
 function applySeasonLight(season) {
@@ -76,8 +105,9 @@ function applySeasonLight(season) {
   skyDome.material.uniforms.glow.value = L.glow;
   hemi.color.set(L.hemiSky); hemi.groundColor.set(L.hemiGround); hemi.intensity = L.hemi;
   sun.color.set(L.sun); sun.intensity = L.sunI;
-  sun.position.set(...L.dir).normalize();
-  skyDome.material.uniforms.sunDir.value.copy(sun.position);
+  sunDir.set(...L.dir).normalize(); shAge = 99;
+  sun.target.position.set(0, 0, 0); sun.position.copy(sunDir);
+  skyDome.material.uniforms.sunDir.value.copy(sunDir);
   haze = L.haze; applyView();
 }
 
@@ -101,7 +131,7 @@ const hudTex = new THREE.CanvasTexture(hudCanvas);
 hudTex.colorSpace = THREE.SRGBColorSpace;
 const hud = new THREE.Mesh(
   new THREE.PlaneGeometry(0.64, 0.2875),
-  new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false, fog: false }),
+  new THREE.MeshBasicMaterial({ map: hudTex, toneMapped: false, transparent: true, depthTest: false, fog: false }),
 );
 hud.renderOrder = 999;
 hud.position.set(0, -0.42, -1.0);
@@ -125,13 +155,20 @@ let lookPitch = 0; // musens upp/ned-blick (radianer, + = uppåt)
 const chaseYaw = { v: SPAWN.yaw };
 
 let city = null;
+// Trafik (bilar, bussar, gående): av från början. G växlar, ?trafik=1 i adressen slår på.
+let trafficOn = new URLSearchParams(location.search).get('trafik') === '1', trafficShown = null;
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=34';
+const DATA_VERSION = '?v=35';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
+  if (SHADOWS) c.group.traverse((o) => {
+    if (!o.isMesh || o.userData.flat) return;
+    o.castShadow = !o.userData.noCast; o.receiveShadow = true;
+  });
+  applySeasonLight(seasonU.value);
   course.setGround(gy);
   tour = new ArtTour(c.art, c.grid);
   tour.attach(camera);
@@ -265,6 +302,8 @@ async function exportGLB(all) {
 document.getElementById('exp-near')?.addEventListener('click', async () => { const r = await exportGLB(false); if (r) download(r.blob, r.name); });
 document.getElementById('exp-all')?.addEventListener('click', async () => { const r = await exportGLB(true); if (r) download(r.blob, r.name); });
 
+document.getElementById('traffic-btn')?.addEventListener('click', () => input._queued.add('traffic'));
+
 let hudTimer = 0;
 function drawHud() {
   const g = hudCtx;
@@ -359,6 +398,10 @@ renderer.setAnimationLoop((time) => {
     applySeasonLight(seasonU.value);
     course.message = { text: SEASONS[seasonU.value].text, ttl: 2.5 }; hudTimer = 0;
   }
+  if (city && input.pressed.has('traffic')) {
+    trafficOn = !trafficOn;
+    course.message = { text: trafficOn ? 'Trafik på' : 'Trafik av', ttl: 2 }; hudTimer = 0;
+  }
   if (bus && input.pressed.has('lines')) {
     bus.setLinesVisible(!bus.linesVisible);
     course.message = { text: bus.linesVisible ? 'Busslinjer visas' : 'Busslinjer dolda', ttl: 2 }; hudTimer = 0;
@@ -367,7 +410,7 @@ renderer.setAnimationLoop((time) => {
   if (tour?.on && input.pressed.has('prev')) { tour.next(-1); hudTimer = 0; }
   // Autopilot när ingen styr på 10 s (inte under ringbanan)
   const f = inp.free;
-  const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view', 'season', 'map'];
+  const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view', 'season', 'map', 'traffic'];
   const steering = [...input.pressed].some((k) => !menuKeys.includes(k) && !(k === 'camera' && bus?.riding)) ||
     Math.abs(inp.throttle) + Math.abs(inp.yaw) + Math.abs(inp.pitch) + Math.abs(inp.roll) > 0.05 ||
     (f && (f.fwd || f.strafe || f.up));
@@ -379,10 +422,16 @@ renderer.setAnimationLoop((time) => {
   }
   if (tour?.on && active) { tour.stop(); course.message = { text: 'Konstrundan pausad – K för att fortsätta', ttl: 3 }; hudTimer = 0; }
   const auto = city && autopilot.tick(dt, active, course.active || tour?.on || !!bus?.riding);
-  bus?.update(dt);
+  const riding = !!bus?.riding, shown = trafficOn + '|' + riding;
+  if (city && trafficShown !== shown) {
+    if (trafficShown === null) city.traffic?.update(dt, bus?.buses, drone.pos); // tänder trafikljusen
+    trafficShown = shown; city.setTraffic(trafficOn, riding);
+    const tb = document.getElementById('traffic-btn'); if (tb) tb.textContent = trafficOn ? 'Slå av' : 'Slå på';
+  }
+  if (trafficOn || riding) bus?.update(dt);
   // Färre bilar i VR (Quest-processorn)
-  if (city?.traffic) { const want = renderer.xr.isPresenting ? 190 : city.traffic.cars.length; if (city.traffic.active !== want) city.traffic.setActive(want); }
-  city?.traffic?.update(dt, bus?.buses, drone.pos);
+  if (trafficOn && city?.traffic) { const want = renderer.xr.isPresenting ? 190 : city.traffic.cars.length; if (city.traffic.active !== want) city.traffic.setActive(want); }
+  if (trafficOn) city?.traffic?.update(dt, bus?.buses, drone.pos);
   for (const name of bus?.events || []) { course.message = { text: name, ttl: 4 }; hudTimer = 0; }
   if (bus?.riding) {
     if (input.look && !renderer.xr.isPresenting) bus.lookYaw = THREE.MathUtils.clamp((bus.lookYaw || 0) - input.look.dx * 0.0025, -2.6, 2.6);
@@ -413,6 +462,7 @@ renderer.setAnimationLoop((time) => {
   course.update(dt);
   updateCamera(dt);
   updateArrow();
+  if (city) updateShadow(rig.position, dt);
 
   placeMinimap(dt);
   hudTimer -= dt;

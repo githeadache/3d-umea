@@ -69,7 +69,6 @@ function roofPlanes(ring, shape, rh, across) {
   });
 }
 const evalPlane = (p, x, z) => p.A * x + p.B * z + p.C;
-const roofAt = (planes, x, z) => { let m = Infinity; for (const p of planes) m = Math.min(m, evalPlane(p, x, z)); return Math.max(0, m); };
 
 // Sutherland–Hodgman mot halvplanet f(x,z) <= 0, f linjär
 function clipHalf(poly, fa, fb, fc) {
@@ -112,7 +111,7 @@ function wallMaterial() {
       .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWallUv = aWallUv; vFm = floor((aWin + 0.5) / 10.0); vWin = aWin - vFm * 10.0;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;\nfloat hsh0(vec2 p) { return step(0.5, fract(dot(floor(p / 40.0), vec2(0.37, 0.71)))); }')
       .replace('#include <map_fragment>', `
         {
           float fmat = vFm;
@@ -166,7 +165,14 @@ function wallMaterial() {
             base = pat;
           }
           vec3 col = base, avg = base;
-          vec3 glass = vec3(0.07, 0.09, 0.12) + vec3(0.06, 0.08, 0.1) * c.y;
+          // Glas: mörkt rum, ibland gardin, och himlen/omgivningen speglad efter blickvinkeln
+          vec2 wid = floor(vWallUv); float wr = fract(sin(dot(wid, vec2(41.3, 289.1))) * 43758.5453);
+          vec3 glass = vec3(0.035, 0.04, 0.045) + (wr > 0.6 ? vec3(0.22, 0.21, 0.19) * (wr - 0.6) * step(abs(c.x - 0.5), 0.5) * smoothstep(0.2, 0.9, c.y + wr - 0.5) : vec3(0.0));
+          {
+            vec3 V = normalize(vViewPosition), Nn = normalize(vNormal), R = reflect(-V, Nn);
+            float fr = pow(1.0 - abs(dot(V, Nn)), 3.0), up = dot(R, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+            glass = mix(glass, mix(vec3(0.10, 0.11, 0.10), vec3(0.42, 0.55, 0.70), smoothstep(-0.05, 0.2, up)), 0.22 + 0.6 * fr);
+          }
           if (vWallUv.y < 0.0) {
             // Sockel under golvnivån (hus i sluttning)
             col = mix(vec3(0.2, 0.195, 0.185), base * 0.5, 0.25); avg = col;
@@ -198,7 +204,12 @@ function wallMaterial() {
             // Vanliga fönster i rader per våning
             float w = smoothstep(0.24, 0.27, c.x) * (1.0 - smoothstep(0.73, 0.76, c.x)) * smoothstep(0.26, 0.29, c.y) * (1.0 - smoothstep(0.76, 0.79, c.y));
             float sill = smoothstep(0.22, 0.24, c.y) * (1.0 - smoothstep(0.26, 0.27, c.y)) * step(0.24, c.x) * step(c.x, 0.76);
-            col = mix(base, glass, w) + sill * 0.08;
+            float kf = smoothstep(0.225, 0.235, c.x) * (1.0 - smoothstep(0.765, 0.775, c.x)) * smoothstep(0.235, 0.245, c.y) * (1.0 - smoothstep(0.805, 0.815, c.y));
+            float post = 1.0 - smoothstep(0.010, 0.018, abs(c.x - 0.5));
+            float lum = dot(base, vec3(0.333));
+            vec3 karm = lum > 0.35 ? vec3(0.20, 0.19, 0.18) + 0.25 * hsh0(wid) * vec3(1.0) : vec3(0.62, 0.61, 0.58);
+            col = mix(mix(base, karm, kf), mix(glass, karm, post), w) + sill * 0.08;
+            col *= 1.0 - 0.35 * kf * smoothstep(0.765, 0.80, c.y); // skugga under överkanten
             avg = mix(base, glass, 0.24);
           } else if (vWin > 1.5 && vWin < 2.5) {
             // Glasfasad: stora rutor med smala profiler
@@ -226,9 +237,47 @@ function wallMaterial() {
   return m;
 }
 
+// Takmaterial nära: pannrader, plåtfalsar eller pappvåder. Tonas ut på avstånd.
+function roofMaterial() {
+  if (_roofMat) return _roofMat;
+  const m = (_roofMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nvarying vec2 vR;\nvarying float vK;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvR = aWallUv; vK = aWin;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec2 vR; varying float vK;
+float rH(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float rN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(rH(i), rH(i + vec2(1, 0)), f.x), mix(rH(i + vec2(0, 1)), rH(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace('#include <map_fragment>', `
+        if (vK > 0.5) {
+          vec2 w = fwidth(vR); float px = max(w.x, w.y), s = 1.0;
+          float wear = rN(vR * 0.35) * 0.6 + rN(vR * 1.3) * 0.4; // smuts och mossa
+          if (vK < 1.5) {
+            float row = vR.y / 0.35, colu = vR.x / 0.3;
+            float k = 1.0 - smoothstep(0.06, 0.2, px);
+            float t = 0.80 + 0.26 * sin(6.2832 * colu) * 0.5 + 0.13 - 0.34 * smoothstep(0.82, 1.0, 1.0 - fract(row));
+            s = mix(1.0, t + (rH(vec2(floor(row), floor(colu))) - 0.5) * 0.14, k);
+          } else if (vK < 2.5) {
+            float k = 1.0 - smoothstep(0.08, 0.3, px), f = abs(fract(vR.x / 0.6) - 0.5);
+            s = mix(1.0, 1.03 - 0.38 * smoothstep(0.45, 0.48, f) + 0.2 * smoothstep(0.40, 0.44, f) * (1.0 - smoothstep(0.44, 0.46, f)), k);
+          } else {
+            float k = 1.0 - smoothstep(0.05, 0.25, px);
+            s = mix(1.0, 1.02 - 0.18 * smoothstep(0.47, 0.5, abs(fract(vR.x) - 0.5)) + (rH(floor(vR * 12.0)) - 0.5) * 0.12, k);
+          }
+          diffuseColor.rgb *= s * (0.86 + 0.28 * wear);
+        }
+      `);
+  };
+  return m;
+}
+
 const tmpC = new THREE.Color();
-const ROOF_LIFT = new THREE.Color(0.32, 0.33, 0.35);
-const lin = (hex) => tmpC.set(hex).convertSRGBToLinear().clone();
+const lin = (hex) => tmpC.set(hex).clone();
+
+// Väderbitna kulörer: paletten är lite för mättad
+const weathered = (c) => { const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; return c.lerp(tmpC.setRGB(l, l, l), 0.34).multiplyScalar(0.88); };
 
 // Våningsmönstret räknas från husets markplan (husen står på terrängen)
 let floorBase = 0, curFm = 0;
@@ -239,8 +288,59 @@ function addWall(buf, a, b, y0, ya, yb, c, u0, len, uScale, fh, win, nx, nz) {
   buf.v(a[0], y0, a[1], nx, 0, nz, c, u0, v0, win); buf.v(b[0], yb, b[1], nx, 0, nz, c, u1, vb, win); buf.v(a[0], ya, a[1], nx, 0, nz, c, u0, va, win);
 }
 
-function emitWalls(buf, ring, outward, base, eave, planes, c, win, fh) {
-  // outward: ringen orienteras så att normalen pekar ut från byggnaden
+// ---------- Takdelar ----------
+// Ett hus består av en eller flera delar: { poly: konvex polygon, planes }, höjden i en punkt är
+// det lägsta av delens plan, och den högsta delen vinner. Delarna kommer ur laserdata (b.rp,
+// se scripts/lm-roofs.mjs) eller, för hus utan mätning, ur takformen (roofPlanes).
+const minPlane = (planes, x, z) => { let m = Infinity; for (const p of planes) m = Math.min(m, evalPlane(p, x, z)); return m; };
+const GOLV = { A: 0, B: 0, C: 0 };
+function makePart(poly, planes) {
+  if (signedArea(poly) < 0) poly = poly.slice().reverse();
+  // Halvplan: n·p <= o, n utåt
+  const edges = poly.map((a, i) => {
+    const b = poly[(i + 1) % poly.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = (b[1] - a[1]) / L, nz = -(b[0] - a[0]) / L;
+    return { a, b, L, nx, nz, o: nx * a[0] + nz * a[1], ext: false };
+  }).filter((e) => e.L > 0.02);
+  const slope = Math.max(...planes.map((p) => Math.hypot(p.A, p.B)));
+  return { poly, planes, edges, pitched: slope > 0.12 };
+}
+const inPart = (p, x, z, eps = 0.03) => { for (const e of p.edges) if (e.nx * x + e.nz * z - e.o > eps) return false; return true; };
+function partAt(parts, x, z, skip) {
+  let best = null, h = -Infinity;
+  for (const p of parts) { if (p === skip || !inPart(p, x, z)) continue; const v = minPlane(p.planes, x, z); if (v > h) { h = v; best = p; } }
+  return best;
+}
+function nearestPart(parts, x, z) {
+  let best = parts[0], d = Infinity;
+  for (const p of parts) { let m = 0; for (const e of p.edges) m = Math.max(m, e.nx * x + e.nz * z - e.o); if (m < d) { d = m; best = p; } }
+  return best;
+}
+export const topOf = (parts, x, z) => minPlane((partAt(parts, x, z) || nearestPart(parts, x, z)).planes, x, z);
+
+// Parametrar (0..1) längs a–b där taket byter del eller plan
+function breaks(parts, a, b, ring = null) {
+  const ts = [0, 1], at = (fa, fb) => { if ((fa < 0 && fb > 0) || (fa > 0 && fb < 0)) ts.push(fa / (fa - fb)); };
+  for (const p of parts) {
+    if (parts.length > 1) for (const e of p.edges) at(e.nx * a[0] + e.nz * a[1] - e.o, e.nx * b[0] + e.nz * b[1] - e.o);
+    for (let i = 0; i < p.planes.length; i++) for (let j = i + 1; j < p.planes.length; j++)
+      at(evalPlane(p.planes[i], a[0], a[1]) - evalPlane(p.planes[j], a[0], a[1]), evalPlane(p.planes[i], b[0], b[1]) - evalPlane(p.planes[j], b[0], b[1]));
+  }
+  if (ring) for (const r of ring) for (let i = 0; i < r.length; i++) {
+    const c = r[i], d = r[(i + 1) % r.length], nx = d[1] - c[1], nz = c[0] - d[0], o = nx * c[0] + nz * c[1];
+    at(nx * a[0] + nz * a[1] - o, nx * b[0] + nz * b[1] - o);
+  }
+  ts.sort((x, y) => x - y);
+  const out = [0];
+  for (const t of ts) if (t - out[out.length - 1] > 2e-3) out.push(t);
+  if (out[out.length - 1] < 1) { if (1 - out[out.length - 1] < 2e-3 && out.length > 1) out[out.length - 1] = 1; else out.push(1); }
+  return out;
+}
+const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+// Ytterväggar längs en ring, upp till taket. Fönster till takfoten, gavelspetsen utan.
+// parapet > 0: takbrädd där taket är platt.
+function emitWalls(buf, ring, outward, base, parts, c, win, fh, parapet = 0, inner = c) {
   let r = ring;
   if ((signedArea(r) > 0) === outward) r = r.slice().reverse();
   const uScale = win === 3 ? 4.6 : win === 2 ? 1.8 : 3.4;
@@ -249,59 +349,121 @@ function emitWalls(buf, ring, outward, base, eave, planes, c, win, fh) {
     const a = r[i], b = r[(i + 1) % r.length];
     const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
     if (len < 0.05) continue;
-    const nx = -dz / len, nz = dx / len;
-    // Dela väggen där takets "vinnande" plan byter (gavelspetsar)
-    const ts = [0, 1];
-    if (planes && planes.length > 1) {
-      for (let p = 0; p < planes.length; p++) for (let q = p + 1; q < planes.length; q++) {
-        const fa = evalPlane(planes[p], a[0], a[1]) - evalPlane(planes[q], a[0], a[1]);
-        const fb = evalPlane(planes[p], b[0], b[1]) - evalPlane(planes[q], b[0], b[1]);
-        if ((fa < 0 && fb > 0) || (fa > 0 && fb < 0)) ts.push(fa / (fa - fb));
-      }
-      ts.sort((x, y) => x - y);
-    }
+    const nx = -dz / len, nz = dx / len, ts = breaks(parts, a, b);
     for (let k = 0; k < ts.length - 1; k++) {
-      const t0 = ts[k], t1 = ts[k + 1];
-      if (t1 - t0 < 1e-4) continue;
-      const p0 = [a[0] + dx * t0, a[1] + dz * t0], p1 = [a[0] + dx * t1, a[1] + dz * t1];
-      const sl = len * (t1 - t0);
-      addWall(buf, p0, p1, base, eave, eave, c, u / uScale, sl, uScale, fh, win, nx, nz);
-      if (planes) {
-        const h0 = roofAt(planes, p0[0], p0[1]), h1 = roofAt(planes, p1[0], p1[1]);
-        if (h0 > 0.02 || h1 > 0.02) addWall(buf, p0, p1, eave, eave + h0, eave + h1, c, u / uScale, sl, uScale, fh, 0, nx, nz);
+      const p0 = lerp2(a, b, ts[k]), p1 = lerp2(a, b, ts[k + 1]), sl = len * (ts[k + 1] - ts[k]);
+      const mx = (p0[0] + p1[0]) / 2, mz = (p0[1] + p1[1]) / 2, P = partAt(parts, mx, mz) || nearestPart(parts, mx, mz);
+      const h0 = Math.max(base + 0.5, minPlane(P.planes, p0[0], p0[1])), h1 = Math.max(base + 0.5, minPlane(P.planes, p1[0], p1[1])), lo = Math.min(h0, h1);
+      addWall(buf, p0, p1, base, lo, lo, c, u / uScale, sl, uScale, fh, win, nx, nz);
+      if (Math.abs(h0 - h1) > 0.02) addWall(buf, p0, p1, lo, h0, h1, c, u / uScale, sl, uScale, fh, 0, nx, nz);
+      if (parapet && !P.pitched) {
+        const t = 0.3, up = parapet, q0 = [p0[0] - nx * t, p0[1] - nz * t], q1 = [p1[0] - nx * t, p1[1] - nz * t];
+        addWall(buf, p0, p1, lo, h0 + up, h1 + up, c, 0, sl, 1, 100, 0, nx, nz);
+        addWall(buf, q1, q0, lo, h1 + up, h0 + up, inner, 0, sl, 1, 100, 0, -nx, -nz);
+        for (const [v, y] of [[p0, h0], [p1, h1], [q1, h1], [p0, h0], [q1, h1], [q0, h0]]) buf.v(v[0], y + up, v[1], 0, 1, 0, c);
       }
       u += sl;
     }
   }
 }
 
-function emitRoof(buf, ring, holes, eave, planes, c) {
-  const tri = (poly, hls, hOf, nrm) => {
-    if (poly.length < 3 || Math.abs(signedArea(poly)) < 0.05) return;
-    let idx;
-    try {
-      idx = THREE.ShapeUtils.triangulateShape(poly.map((p) => new THREE.Vector2(p[0], p[1])), hls.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1]))));
-    } catch { return; }
-    const all = poly.concat(...hls);
-    for (const t of idx) {
-      let [p, q, s] = t.map((i) => all[i]);
-      const cy = (q[1] - p[1]) * (s[0] - p[0]) - (q[0] - p[0]) * (s[1] - p[1]);
-      if (cy < 0) [q, s] = [s, q];
-      for (const v of [p, q, s]) buf.v(v[0], hOf(v), v[1], nrm[0], nrm[1], nrm[2], c);
+// Väggar mellan delarna: där en del är högre än grannen (trappade höjder, gavlar mot lägre tak)
+function emitSteps(buf, rings, parts, c, win, fh) {
+  const inside = (x, z) => inRing(x, z, rings[0]) && !rings.slice(1).some((h) => inRing(x, z, h));
+  const uScale = win === 3 ? 4.6 : win === 2 ? 1.8 : 3.4;
+  for (const p of parts) for (const e of p.edges) {
+    if (e.ext) continue;
+    const a = e.b, b = e.a, ts = breaks(parts, a, b, rings); // omvänd ordning: utåtnormal = (nx, nz)
+    for (let k = 0; k < ts.length - 1; k++) {
+      const p0 = lerp2(a, b, ts[k]), p1 = lerp2(a, b, ts[k + 1]), mx = (p0[0] + p1[0]) / 2, mz = (p0[1] + p1[1]) / 2;
+      if (!inside(mx, mz)) continue;
+      const n = partAt(parts, mx + e.nx * 0.08, mz + e.nz * 0.08, p);
+      if (!n) continue;
+      const h0 = minPlane(p.planes, p0[0], p0[1]), h1 = minPlane(p.planes, p1[0], p1[1]), g0 = minPlane(n.planes, p0[0], p0[1]), g1 = minPlane(n.planes, p1[0], p1[1]);
+      if (h0 <= g0 + 0.03 && h1 <= g1 + 0.03) continue;
+      const y0 = Math.min(g0, g1, h0, h1) - 0.15, lo = Math.min(h0, h1), L = e.L * (ts[k + 1] - ts[k]);
+      const w = lo - Math.max(g0, g1) > 2.6 ? win : 0;
+      addWall(buf, p0, p1, y0, lo, lo, c, 0, L, uScale, fh, w, e.nx, e.nz);
+      if (Math.abs(h0 - h1) > 0.02) addWall(buf, p0, p1, lo, h0, h1, c, 0, L, uScale, fh, 0, e.nx, e.nz);
     }
-  };
-  if (!planes) { tri(ring, holes, () => eave, [0, 1, 0]); return; }
-  for (let i = 0; i < planes.length; i++) {
-    let poly = ring;
-    for (let j = 0; j < planes.length && poly.length >= 3; j++) {
-      if (j === i) continue;
-      const pi = planes[i], pj = planes[j];
-      poly = clipHalf(poly, pi.A - pj.A, pi.B - pj.B, pi.C - pj.C);
-    }
-    const P = planes[i];
-    const n = new THREE.Vector3(-P.A, 1, -P.B).normalize();
-    tri(poly, [], (v) => eave + Math.max(0, evalPlane(P, v[0], v[1])), [n.x, n.y, n.z]);
   }
+}
+
+// Ringen utvidgad med d meter (takfotens utsprång)
+function grow(ring, d) {
+  const r = signedArea(ring) < 0 ? ring.slice().reverse() : ring, out = [], n = r.length;
+  for (let i = 0; i < n; i++) {
+    const a = r[(i + n - 1) % n], p = r[i], b = r[(i + 1) % n];
+    const l1 = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1, l2 = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1;
+    const n1 = [(p[1] - a[1]) / l1, -(p[0] - a[0]) / l1], n2 = [(b[1] - p[1]) / l2, -(b[0] - p[0]) / l2];
+    const k = Math.max(0.45, 1 + n1[0] * n2[0] + n1[1] * n2[1]);
+    out.push([p[0] + ((n1[0] + n2[0]) / k) * d, p[1] + ((n1[1] + n2[1]) / k) * d]);
+  }
+  return out;
+}
+
+// Taktyp (shadern): 1 takpannor, 2 falsad plåt, 3 papp/grus (platt)
+function emitRoof(buf, ring, holes, parts, over, c, kind, edge) {
+  const tri = (r) => {
+    const v2 = (q) => q.map((p) => new THREE.Vector2(p[0], p[1])), all = r.concat(...holes);
+    try { return THREE.ShapeUtils.triangulateShape(v2(r), holes.map(v2)).map((t) => t.map((i) => all[i])); } catch { return []; }
+  };
+  const flatT = parts.some((p) => !p.pitched) ? tri(ring) : [];
+  const big = over && parts.some((p) => p.pitched) ? grow(ring, over) : ring, bigT = parts.some((p) => p.pitched) ? tri(big) : [];
+  for (const p of parts) for (const t0 of p.pitched ? bigT : flatT) {
+    let t = t0;
+    for (const e of p.edges) { t = clipHalf(t, e.nx, e.nz, -e.o - (e.ext ? 1.5 : 0)); if (t.length < 3) break; }
+    if (t.length < 3) continue;
+    for (let i = 0; i < p.planes.length; i++) {
+      const P = p.planes[i]; let q = t;
+      for (let j = 0; j < p.planes.length && q.length >= 3; j++) if (j !== i) { const O = p.planes[j]; q = clipHalf(q, P.A - O.A, P.B - O.B, P.C - O.C); }
+      if (q.length < 3 || Math.abs(signedArea(q)) < 0.01) continue;
+      const g = Math.hypot(P.A, P.B), L = Math.hypot(g, 1), gx = g > 0.02 ? P.A / g : 1, gz = g > 0.02 ? P.B / g : 0;
+      const k = p.pitched ? kind : 3;
+      if (signedArea(q) > 0) q = q.slice().reverse(); // framsidan uppåt
+      const put = (v) => buf.v(v[0], evalPlane(P, v[0], v[1]), v[1], -P.A / L, 1 / L, -P.B / L, c, -v[0] * gz + v[1] * gx, (v[0] * gx + v[1] * gz) * L, k);
+      for (let i2 = 1; i2 < q.length - 1; i2++) { put(q[0]); put(q[i2]); put(q[i2 + 1]); }
+    }
+  }
+  // Vindskivor och takfotsbräda runt utsprånget
+  if (big !== ring) {
+    const r = signedArea(big) > 0 ? big.slice().reverse() : big;
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i], b = r[(i + 1) % r.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.1) continue;
+      const nx = -(b[1] - a[1]) / len, nz = (b[0] - a[0]) / len, ts = breaks(parts, a, b);
+      for (let k = 0; k < ts.length - 1; k++) {
+        const p0 = lerp2(a, b, ts[k]), p1 = lerp2(a, b, ts[k + 1]), mx = (p0[0] + p1[0]) / 2 - nx * (over + 0.1), mz = (p0[1] + p1[1]) / 2 - nz * (over + 0.1);
+        const P = partAt(parts, mx, mz) || nearestPart(parts, mx, mz);
+        if (!P.pitched) continue;
+        const h0 = minPlane(P.planes, p0[0], p0[1]), h1 = minPlane(P.planes, p1[0], p1[1]), d = 0.2;
+        for (const [v, y] of [[p0, h0 - d], [p1, h1 - d], [p1, h1], [p0, h0 - d], [p1, h1], [p0, h0]]) buf.v(v[0], y, v[1], nx, 0, nz, edge, 0, 0, 0);
+      }
+    }
+  }
+}
+
+// Delarna för ett hus i världskoordinater
+function partsOf(b, ring, g) {
+  let parts;
+  if (b.rp) {
+    const [ox, oz] = b.r[0], y = b.g || 0;
+    parts = b.rp.map((p) => {
+      const poly = []; for (let i = 0; i < p.c.length; i += 2) poly.push([p.c[i], p.c[i + 1]]);
+      return makePart(poly, p.q.map(([A, B, C]) => ({ A, B, C: C + y - A * ox - B * oz })));
+    });
+  } else {
+    const eave = Math.max(g + (b.b || 0) + 1, b.e + g), rh = b.t + g - eave;
+    const planes = (b.s && rh > 0.3 ? roofPlanes(ring, b.s, rh, b.o) : null) || [GOLV];
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+    parts = [makePart([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], planes.map((p) => ({ A: p.A, B: p.B, C: p.C + eave })))];
+  }
+  // Delkanter utan granne på andra sidan är husets ytterkant
+  for (const p of parts) for (const e of p.edges) {
+    e.ext = ![0.15, 0.5, 0.85].some((t) => { const q = lerp2(e.a, e.b, t); return parts.some((o) => o !== p && inPart(o, q[0] + e.nx * 0.3, q[1] + e.nz * 0.3)); });
+  }
+  return parts;
 }
 
 // Låda (utan botten) i väggbufferten, roterad kring y
@@ -319,24 +481,6 @@ function addBox(buf, cx, cz, w, d, y0, y1, ux, uz, c) {
   }
   buf.v(q[0][0], y1, q[0][1], 0, 1, 0, c); buf.v(q[2][0], y1, q[2][1], 0, 1, 0, c); buf.v(q[1][0], y1, q[1][1], 0, 1, 0, c);
   buf.v(q[0][0], y1, q[0][1], 0, 1, 0, c); buf.v(q[3][0], y1, q[3][1], 0, 1, 0, c); buf.v(q[2][0], y1, q[2][1], 0, 1, 0, c);
-}
-
-// Takbrädd runt platta tak: yttervägg uppåt, insida och krön
-function addParapet(buf, ring, eave, h, c, inner) {
-  let r = ring;
-  if (signedArea(r) > 0) r = r.slice().reverse();
-  const t = 0.3, top = eave + h;
-  for (let i = 0; i < r.length; i++) {
-    const a = r[i], b = r[(i + 1) % r.length];
-    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
-    if (len < 0.3) continue;
-    const nx = -dz / len, nz = dx / len; // utåt
-    addWall(buf, a, b, eave, top, top, c, 0, len, 1, 100, 0, nx, nz);
-    const ai = [a[0] - nx * t, a[1] - nz * t], bi = [b[0] - nx * t, b[1] - nz * t];
-    addWall(buf, bi, ai, eave, top, top, inner, 0, len, 1, 100, 0, -nx, -nz);
-    buf.v(a[0], top, a[1], 0, 1, 0, c); buf.v(b[0], top, b[1], 0, 1, 0, c); buf.v(bi[0], top, bi[1], 0, 1, 0, c);
-    buf.v(a[0], top, a[1], 0, 1, 0, c); buf.v(bi[0], top, bi[1], 0, 1, 0, c); buf.v(ai[0], top, ai[1], 0, 1, 0, c);
-  }
 }
 
 function inRing(x, z, ring) {
@@ -546,27 +690,41 @@ export function buildBuildings(list) {
     const ring = b.r;
     if (ring.length < 3) return;
     const holes = b.ho || [];
-    const base = b.b ? b.b + g : Math.min(b.g || 0, b.gm ?? b.g ?? 0) - 0.4, eave = Math.max(g + (b.b || 0) + 1, b.e + g), top = b.t + g;
+    const base = b.b ? b.b + g : Math.min(b.g || 0, b.gm ?? b.g ?? 0) - 0.4;
+    // Mätta höjder (b.rp) räknas från marken, uppskattade från golvet
+    const g1 = b.rp ? b.g || 0 : g, eave = Math.max(g + (b.b || 0) + 1, b.e + g1), top = Math.max(eave, b.t + g1);
     // Hög sockel (hus i slänt): fönsterraderna börjar nedifrån, som suterrängvåningar
     if (!b.b && g - base > 1.6) floorBase = base + 0.4;
-    const rh = top - eave;
-    const planes = b.s && rh > 0.3 ? roofPlanes(ring, b.s, rh, b.o) : null;
+    const parts = partsOf(b, ring, g), planes = parts.some((p) => p.pitched);
+    const heightAt = (x, z) => topOf(parts, x, z);
     // Liten nyansvariation så att lika hus inte ser kopierade ut
     const shade = 0.92 + ((i * 2654435761) % 1000) / 1000 * 0.14;
-    const wc = lin(b.wc).multiplyScalar(shade);
-    // Taken ljusas upp lite: mörka tak blir annars svarta i skuggsidan
-    const rc = lin(b.rc).lerp(ROOF_LIFT, 0.18).multiplyScalar(1.15 + ((i * 40503) % 100) / 1000);
+    const wc = weathered(lin(b.wc)).multiplyScalar(shade);
+    // Takfärgen är mätt i flygfoto i solsken
+    const rc = lin(b.rc); { const l = rc.r * 0.3 + rc.g * 0.59 + rc.b * 0.11; rc.lerp(tmpC.setRGB(l, l, l), 0.35).multiplyScalar(0.78 + ((i * 40503) % 100) / 1000); rc.r += 0.028; rc.g += 0.027; rc.b += 0.026; }
     const win = b.or && (b.wt ?? 1) === 1 ? 6 : b.wt ?? 1;
     // Fasadmaterial: data (OSM/landmärke), annars tegel för röda/bruna hus, träpanel på villor, puts i centrum
     { const w = lin(b.wc), red = w.r > w.g * 1.6 && w.r > w.b * 1.8;
       curFm = b.fm ?? (win === 3 ? (red ? 7 : 7) : win === 0 ? 0 : red && (win === 1 || win === 5) ? 1 : b.c ? 2 : eave - base > 13 ? 6 : 2); }
-    const fh = b.fh || (win === 3 ? 2.8 : 3.1);
-    emitWalls(walls, ring, true, base, eave, planes, wc, win, fh);
-    for (const h of holes) emitWalls(walls, h, false, base, eave, null, wc, win, fh);
-    emitRoof(roofs, ring, holes, eave, planes, rc);
+    let fh = b.fh || (win === 3 ? 2.8 : 3.1);
+    // Hela våningar upp till den uppmätta takfoten
+    if (b.rp && !b.b) fh = Math.min(4.6, Math.max(2.4, (eave - floorBase) / Math.max(1, Math.round((eave - floorBase) / fh))));
+    const A = Math.abs(signedArea(ring));
+    const rnd = (k) => (((i + 1) * 2654435761 + k * 40503) >>> 0) % 1000 / 1000;
+    const parapet = !b.dt && (b.c || eave - base > 7) && A > 60 ? (b.c ? 0.6 : 0.4) : 0;
+    emitWalls(walls, ring, true, base, parts, wc, win, fh, parapet, rc);
+    for (const h of holes) emitWalls(walls, h, false, base, parts, wc, win, fh, parapet, rc);
+    if (parts.length > 1) emitSteps(walls, [ring, ...holes], parts, wc, win, fh);
+    {
+      // Röda och bruna tak: pannor. Grå: plåt på stora hus, pannor på de flesta villor.
+      const red = rc.r > rc.b * 1.35, kind = red || (win === 3 && rnd(7) < 0.7) ? 1 : 2, fm0 = curFm; curFm = 0;
+      const edge = win === 3 ? lin('#e9e6de') : rc.clone().multiplyScalar(0.6);
+      emitRoof(roofs, ring, holes, parts, b.dt || b.or ? 0 : b.c ? 0.25 : win === 0 ? 0.2 : 0.45, rc, kind, edge);
+      curFm = fm0;
+    }
 
     // Kulturhus/landmärken: takfotslist, sockel och våningsband
-    if (b.dt) {
+    if (b.dt && parts.length === 1) {
       const trim = lin(b.tc || '#efeae0');
       const plinth = wc.clone().multiplyScalar(0.55).lerp(lin('#6f6c66'), 0.5);
       addBand(walls, ring, eave - (planes ? 0.45 : 0.6), eave + (planes ? 0.02 : 0.25), planes ? 0.35 : 0.25, trim);
@@ -588,13 +746,10 @@ export function buildBuildings(list) {
       if (fc) extras.push({ kind: 'sign', f: fc, t: b.sg.t, bg: b.sg.bg, fg: b.sg.fg, h, y: eave - h * 0.5 - (b.dt ? 0.9 : 0.4) });
     }
     if (b.fl) { const fc = facade(ring, b.fl.d); if (fc) extras.push({ kind: 'flags', f: fc, n: b.fl.n || 3 }); }
-    if (b.hp) { const o = obb(ring); extras.push({ kind: 'helipad', x: o.cx, z: o.cz, y: eave + 0.08, size: Math.min(18, o.hw * 1.6, o.hl * 1.6), ux: o.ux, uz: o.uz }); }
+    if (b.hp) { const o = obb(ring); extras.push({ kind: 'helipad', x: o.cx, z: o.cz, y: heightAt(o.cx, o.cz) + 0.08, size: Math.min(18, o.hw * 1.6, o.hl * 1.6), ux: o.ux, uz: o.uz }); }
 
     // Detaljer: takbrädd + aggregat på platta tak, skorstenar på branta
-    const A = Math.abs(signedArea(ring));
-    const rnd = (k) => (((i + 1) * 2654435761 + k * 40503) >>> 0) % 1000 / 1000;
-    if (!planes && !b.dt && (b.c || eave - base > 7) && A > 60 && ring.length <= 60) {
-      addParapet(walls, ring, eave, b.c ? 0.8 : 0.5, wc, rc);
+    if (parapet && parts.some((p) => !p.pitched)) {
       if (A > 250 && (b.c || rnd(1) < 0.4)) {
         const o = obb(ring);
         const n = 1 + Math.floor(rnd(2) * 3);
@@ -602,24 +757,25 @@ export function buildBuildings(list) {
           const du = (rnd(10 + k) - 0.5) * o.hl * 1.1, dv = (rnd(20 + k) - 0.5) * o.hw * 0.9;
           const x = o.cx + o.ux * du - o.uz * dv, z = o.cz + o.uz * du + o.ux * dv;
           const w = 1.6 + rnd(30 + k) * 3, d = 1.4 + rnd(40 + k) * 2.4, h = 1 + rnd(50 + k) * 1.8;
-          if (inRing(x, z, ring) && w < o.hw * 1.4) addBox(walls, x, z, w, d, eave, eave + h, o.ux, o.uz, k % 2 ? UNIT : UNIT2);
+          const P = partAt(parts, x, z), y = P && minPlane(P.planes, x, z);
+          if (P && !P.pitched && inRing(x, z, ring) && w < o.hw * 1.4) addBox(walls, x, z, w, d, y, y + h, o.ux, o.uz, k % 2 ? UNIT : UNIT2);
         }
       }
     } else if (planes && (b.s === 'gabled' || b.s === 'hipped') && (win === 3 || b.c) && A > 50 && rnd(3) < 0.75) {
       const o = obb(ring);
       const du = (rnd(4) - 0.5) * o.hl * 0.9, x = o.cx + o.ux * du, z = o.cz + o.uz * du;
       if (inRing(x, z, ring)) {
-        const hRoof = eave + roofAt(planes, x, z);
+        const hRoof = heightAt(x, z);
         addBox(walls, x + o.uz * 0.5, z - o.ux * 0.5, 0.65, 0.65, hRoof - 1.2, hRoof + 0.9, o.ux, o.uz, rnd(5) < 0.6 ? BRICK : SOOT);
       }
     }
 
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
-    colliders.push({ ring, base, eave, top, planes, minX: x0, maxX: x1, minZ: z0, maxZ: z1, name: b.n });
+    colliders.push({ ring, base, eave, top: Math.max(top, ...(b.rp ? [eave] : [])), parts, minX: x0, maxX: x1, minZ: z0, maxZ: z1, name: b.n });
   });
   const wallMesh = new THREE.Mesh(walls.geometry(true), wallMaterial());
-  const roofMesh = new THREE.Mesh(roofs.geometry(false), (_roofMat ||= new THREE.MeshLambertMaterial({ vertexColors: true })));
+  const roofMesh = new THREE.Mesh(roofs.geometry(true), roofMaterial());
   floorBase = 0; curFm = 0;
   return { meshes: [wallMesh, roofMesh, ...buildExtras(extras)], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };
 }
@@ -653,7 +809,7 @@ export class BuildingGrid {
       if (x < c.minX - r || x > c.maxX + r || z < c.minZ - r || z > c.maxZ + r) continue;
       if (y < c.base - r || y > c.top + r) continue;
       if (!pointInRing(x, z, c.ring)) continue;
-      const top = c.planes ? c.eave + roofAt(c.planes, x, z) : c.eave;
+      const top = topOf(c.parts, x, z);
       if (y <= top + r) return { top, base: c.base, name: c.name };
     }
     return null;

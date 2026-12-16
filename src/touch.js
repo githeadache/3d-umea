@@ -39,6 +39,7 @@ export class TouchControls {
     btn('Konst', () => this.input._queued.add('art'));
     btn('Nästa', () => this.input._queued.add('next'));
     btn('Sikt', () => this.input._queued.add('view'));
+    btn('Trafik', () => this.input._queued.add('traffic'));
     btn('Återställ', () => this.input._queued.add('reset'));
     document.body.appendChild(bar);
 

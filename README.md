@@ -133,6 +133,24 @@ systemkonto (API-användare) på Geotorget, inte det personliga kontot. Inloggni
 (se `.env.example`, ignoreras av git) eller frågas efter i terminalen. Resultatet per byggnad sparas i
 `scripts/.cache/lm/`. Fasadfärger går inte att se i ortofoto; de kommer fortfarande från OSM.
 
+**Takytor ur laserpunkterna.** `scripts/lm-points.mjs` samlar laserpunkterna per hus ur båda skanningarna
+(2020 och 2026; den äldre används bara där huset är oförändrat). `scripts/lm-roofs.mjs` delar fotavtrycket där
+punkterna kräver det (vinkelhus, trappade höjder) och anpassar platt, pulpet, sadel-, valmat eller brutet tak till
+varje del. Medianfelet mot punkterna är ca 0,04 m per hus, mot 0,45 m med de enkla takformerna; andelen hus med mer
+än 1 m fel gick från 22 % till 0,1 %. Omkring 840 hus saknar säker mätning och behåller en enkel form.
+
+**Marken ur ortofoto.** `scripts/lm-ortho.mjs` gör 16 × 12 rutor à 2048 px (≈ 0,21 m/pixel, `data/ortho/`, ca 47 MB)
+som laddas runt kameran, och en grundbild för resten. Solen i scenen står som i fotot, så skuggorna stämmer.
+
+**Träd ur laserdata.** `scripts/lm-trees.mjs` hittar trädtoppar i krontaket (2026) och ger ca 90 000 träd rätt plats
+och höjd; barr eller löv gissas ur färgen i ortofotot. I skog ritas ungefär 40 % av träden.
+
+Stegen körs av `npm run fetch-osm`, eller var för sig (`node scripts/lm-roofs.mjs` osv., en i taget: alla skriver
+`data/umea.json`).
+
+**Trafik av/på.** Bilar (även parkerade), bussar och gående är av från början. **G** (knappen Trafik på mobilen)
+växlar, `?trafik=1` slår på direkt. Skuggor ritas på dator men inte i VR och mobil; `?skugga=0` stänger av.
+
 **Torg och trottoarer.** Parkeringar har asfalt med uppmålade platser längs ytans längsta kant, torg
 gatsten. Rådhustorget finns bara som gångvägar i OSM och läggs därför som den öppna ytan inom 75 m från
 torgets mitt. Runt husen i stadskärnan ligger trottoarer av betongplattor (≤ 6 m från fasaden) och hårdgjord
