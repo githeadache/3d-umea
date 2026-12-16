@@ -139,6 +139,13 @@ punkterna kräver det (vinkelhus, trappade höjder) och anpassar platt, pulpet, 
 varje del. Medianfelet mot punkterna är ca 0,04 m per hus, mot 0,45 m med de enkla takformerna; andelen hus med mer
 än 1 m fel gick från 22 % till 0,1 %. Omkring 840 hus saknar säker mätning och behåller en enkel form.
 
+**Huskroppar ur kommunens 3D-modell.** `scripts/kommun-3d.mjs` läser Umeå kommuns
+[3D-stadsmodell](https://opendata.umea.se/explore/dataset/3d-stadsmodell/) (CC0, DWG, ritad efter bygghandlingar t.o.m. 2019).
+Varje takyta blir en del i samma format som lasertaken (`b.rp`, huset märks `b.km`). Modellen används bara där den stämmer
+minst ungefär lika bra med laserpunkterna; delar som rivits eller byggts om sorteras bort. Det modellen inte täcker
+behåller lasertaket, eller delas upp i plana block ur laserpunkterna. Hittills är centrum bytt (`FOCUS` i skriptet styr
+området). Körs skriptet fristående ska `lm-roofs.mjs` köras före och `facades.mjs` efter.
+
 **Marken ur ortofoto.** `scripts/lm-ortho.mjs` gör 16 × 12 rutor à 2048 px (≈ 0,21 m/pixel, `data/ortho/`, ca 47 MB)
 som laddas runt kameran, och en grundbild för resten. Solen i scenen står som i fotot, så skuggorna stämmer.
 

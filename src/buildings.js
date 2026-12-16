@@ -429,16 +429,18 @@ function emitWalls(buf, ring, outward, base, parts, c, win, fh, parapet = 0, inn
 }
 
 // Väggar mellan delarna: där en del är högre än grannen (trappade höjder, gavlar mot lägre tak)
-function emitSteps(buf, rings, parts, c, win, fh) {
+// base: glipa mellan delarna (b.km) – väggen går då ned till marken
+function emitSteps(buf, rings, parts, c, win, fh, base = null) {
   const inside = (x, z) => inRing(x, z, rings[0]) && !rings.slice(1).some((h) => inRing(x, z, h));
   const uScale = win === 3 ? 4.6 : win === 2 ? 1.8 : 3.4;
   for (const p of parts) for (const e of p.edges) {
-    if (e.ext) continue;
+    if (e.ext && base == null) continue;
     const a = e.b, b = e.a, ts = breaks(parts, a, b, rings); // omvänd ordning: utåtnormal = (nx, nz)
     for (let k = 0; k < ts.length - 1; k++) {
       const p0 = lerp2(a, b, ts[k]), p1 = lerp2(a, b, ts[k + 1]), mx = (p0[0] + p1[0]) / 2, mz = (p0[1] + p1[1]) / 2;
       if (!inside(mx, mz)) continue;
-      const n = partAt(parts, mx + e.nx * 0.08, mz + e.nz * 0.08, p);
+      let n = partAt(parts, mx + e.nx * 0.08, mz + e.nz * 0.08, p);
+      if (!n && base != null) { if (partAt(parts, mx - e.nx * 0.08, mz - e.nz * 0.08) !== p) continue; n = partAt(parts, mx + e.nx * 0.5, mz + e.nz * 0.5, p) || { planes: [{ A: 0, B: 0, C: base }] }; }
       if (!n) continue;
       const h0 = minPlane(p.planes, p0[0], p0[1]), h1 = minPlane(p.planes, p1[0], p1[1]), g0 = minPlane(n.planes, p0[0], p0[1]), g1 = minPlane(n.planes, p1[0], p1[1]);
       if (h0 <= g0 + 0.03 && h1 <= g1 + 0.03) continue;
@@ -781,7 +783,7 @@ export function buildBuildings(list) {
     const parapet = parapetOf(b, g, base);
     emitWalls(walls, ring, true, base, parts, wc, win, fh, parapet, rc);
     for (const h of holes) emitWalls(walls, h, false, base, parts, wc, win, fh, parapet, rc);
-    if (parts.length > 1) emitSteps(walls, [ring, ...holes], parts, wc, win, fh);
+    if (parts.length > 1) emitSteps(walls, [ring, ...holes], parts, wc, win, fh, b.km ? base : null);
     {
       // Röda och bruna tak: pannor. Grå: plåt på stora hus, pannor på de flesta villor.
       const red = rc.r > rc.b * 1.35, kind = red || (win === 3 && rnd(7) < 0.7) ? 1 : 2, fm0 = curFm; curFm = 0;
@@ -817,7 +819,7 @@ export function buildBuildings(list) {
 
     // Detaljer: takbrädd + aggregat på platta tak, skorstenar på branta
     if (parapet && parts.some((p) => !p.pitched)) {
-      if (A > 250 && (b.c || rnd(1) < 0.4)) {
+      if (A > 250 && !b.km && (b.c || rnd(1) < 0.4)) {
         const o = obb(ring);
         const n = 1 + Math.floor(rnd(2) * 3);
         for (let k = 0; k < n; k++) {
