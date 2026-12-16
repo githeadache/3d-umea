@@ -100,7 +100,7 @@ function collect(city, box) {
   const m4 = new THREE.Matrix4(), v = new THREE.Vector3();
   const walk = (o, parentOut) => {
     if (o.userData.noExport) return;
-    if (o.isMesh && !o.visible) return; // t.ex. förarhytten
+    if (o.isMesh && !o.visible && !o.userData.detail) return; // t.ex. förarhytten
     let out = parentOut;
     if (o.isInstancedMesh) {
       const keep = [];
@@ -115,7 +115,7 @@ function collect(city, box) {
         im.name = o.name;
         keep.forEach((m, i) => im.setMatrixAt(i, m));
         // Instansfärger: hämtas i samma ordning
-        if (o.instanceColor) {
+        if (o.instanceColor && !o.userData.detail) {
           let k = 0; const c = new THREE.Color();
           for (let i = 0; i < o.count; i++) {
             o.getMatrixAt(i, m4); m4.premultiply(o.matrixWorld); v.setFromMatrixPosition(m4);

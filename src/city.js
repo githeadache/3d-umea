@@ -3,6 +3,7 @@ import { buildBuildings, BuildingGrid } from './buildings.js';
 import { buildTrees, buildNearTrees } from './trees.js';
 import { buildBus } from './bus.js';
 import { snowAll } from './season.js';
+import { DETAIL_DIST } from './details.js';
 import { createMinimap } from './minimap.js';
 import { buildTraffic } from './traffic.js';
 import { profiles } from './bridges.js';
@@ -586,6 +587,7 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
   for (const t of tiles.values()) {
     const bb = buildBuildings(t.b);
     for (const m of bb.meshes) { m.name ||= 'byggnader'; t.group.add(m); }
+    t.detail = bb.meshes.filter((m) => m.userData.detail); for (const m of t.detail) m.computeBoundingSphere();
     colliders.push(...bb.colliders); tris += bb.tris;
     for (const [res, acc, nm] of [[buildTrees(t.trees), trees, 'träd'], [buildLamps(t.lamps), lamps, 'lyktor'], [buildCars(t.cars), cars, 'bilar'], [buildFurniture(t.furn), furn, 'möbler']]) {
       for (const m of res.meshes) { m.name ||= nm; t.group.add(m); }
@@ -627,6 +629,8 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
     for (const t of tiles.values()) {
       const dx = Math.max(t.x0 - pos.x, 0, pos.x - t.x0 - t.size), dz = Math.max(t.z0 - pos.z, 0, pos.z - t.z0 - t.size);
       t.group.visible = Math.hypot(dx, dz) < dist;
+      // Balkonger och entréer bara nära kameran
+      for (const m of t.detail || []) { const s = m.boundingSphere; m.visible = pos.distanceTo(s.center) - s.radius < Math.min(dist * 0.6, DETAIL_DIST); }
     }
   };
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { groundAt } from './terrain.js';
+import { placeDetails, detailMeshes } from './details.js';
 
 // Byggnader med riktiga takformer. Varje tak beskrivs som "minimum av plan":
 // sadeltak = 2 plan, valmat = 4, mansard = 8 osv. Fotavtrycket klipps i en bit
@@ -701,7 +702,7 @@ export function floorsOf(b) {
 }
 export function buildBuildings(list) {
   const walls = new Buf(), roofs = new Buf();
-  const colliders = [], extras = [];
+  const colliders = [], extras = [], details = [];
   list.forEach((b, idx) => {
     const i = b.__i ?? idx; // stabilt frö oavsett vilken ruta huset hamnar i
     // Golvet ligger en sockel ovanför markens medelhöjd (b.g): ~0,65 m på bostäder och
@@ -740,6 +741,7 @@ export function buildBuildings(list) {
     { const q = b.fw || (win === 7 ? [4.2, 1.5, 0.2, 0.86, 0] : win === 3 ? [3.8, 1.2, 0.3, 0.76, 1] : [3.4, 1.6, 0.28, 0.78, 0]), pitch = win === 2 ? 1.8 : win === 4 ? 3.4 : Math.min(7.8, q[0]), o8 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
       curPitch = pitch; curFas = [o8(q[1] / pitch), o8(q[2]), o8(q[3]), o8(pitch / 16 + (q[4] ? 0.5 : 0))]; }
     emitWalls(walls, ring, true, base, parts, wc, win, fh, parapet, rc, b.wx, b.w2 ? calm(lin(b.w2)) : null);
+    placeDetails(details, b, { ring, fh, floorBase, pitchOf: (len) => len / Math.max(1, Math.round(len / curPitch)), top: heightAt, area: A, wc, seed: i });
     for (const h of holes) emitWalls(walls, h, false, base, parts, wc, win, fh, parapet, rc);
     if (parts.length > 1) emitSteps(walls, [ring, ...holes], parts, wc, win, fh, b.km ? base : null);
     {
@@ -804,7 +806,8 @@ export function buildBuildings(list) {
   const wallMesh = new THREE.Mesh(walls.geometry('wall'), wallMaterial());
   const roofMesh = new THREE.Mesh(roofs.geometry(true), roofMaterial());
   floorBase = 0; curFm = 0;
-  return { meshes: [wallMesh, roofMesh, ...buildExtras(extras)], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };
+  const det = detailMeshes(details);
+  return { meshes: [wallMesh, roofMesh, ...buildExtras(extras), ...det.meshes], colliders, tris: det.tris + (walls.pos.length + roofs.pos.length) / 9 };
 }
 
 function pointInRing(x, z, ring) {

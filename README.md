@@ -160,6 +160,10 @@ skuggor och tak. `npm run facades` (kräver `npm run fetch-osm` först) mäter i
 3. `facade-measure.mjs` läser av väggfärg (och en andra färg), våningshöjd, fönstrens mått och avstånd samt fönsterlösa
    väggar. Värden som är osäkra används inte; då gäller hustypens standard. Fönstren delas jämnt på varje vägg.
 
+**Balkonger och entréer.** `building-use.mjs` (körs sist i `npm run fetch-osm`) hämtar hustypen ur OSM och väljer väggar:
+entréer mot närmaste väg, balkonger på motsatt sida av flerbostadshus, inget tätt mot ett grannhus. Läget är en gissning,
+inte uppmätt. `src/details.js` ritar dem som instanser efter fönsterfacken och bara inom ca 500 m.
+
 **Träd ur laserdata.** `scripts/lm-trees.mjs` hittar trädtoppar i krontaket (2026) och ger ca 90 000 träd rätt plats
 och höjd; barr eller löv gissas ur färgen i ortofotot. I skog ritas ungefär 40 % av träden.
 
