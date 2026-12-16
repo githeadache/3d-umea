@@ -1,5 +1,5 @@
 // Fasadfoton: klipper ut varje vägg ur Umeå kommuns snedbilder (2019, CC0) och packar dem rutvis.
-//   data/facades/f_<i>_<j>.webp + .json   samma rutnät som ortofotot
+//   scripts/.cache/strips/f_<i>_<j>.webp + .json – underlag för facade-measure.mjs, visas inte i världen
 // Varje hus har en remsa per ring: väggarna i ordning runt huset, bredd = omkrets, höjd = y0–y1.
 // Ordning: lm-align → lm-roofs → oblique-cam (fetch, solve) → oblique-refine → facades
 import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { roofAt, orient } from './oblique-refine.mjs';
 import { bboxOf, pip, keyOf } from './lm-buildings.mjs';
 import { nearPoints } from './lm-points.mjs';
 
-const OUT = new URL('../data/facades/', import.meta.url), FD = new URL('../data/umea.json', import.meta.url);
+const OUT = new URL('./.cache/strips/', import.meta.url), FD = new URL('../data/umea.json', import.meta.url);
 const data = JSON.parse(await readFile(FD, 'utf8')), L = data.bounds, B = data.buildings;
 const only = process.argv[2] ? process.argv[2].split(',').map(Number) : null; // x,z,radie: bara ett område (prov)
 const r2 = (v) => Math.round(v * 100) / 100, med = (a) => a.sort((p, q) => p - q)[a.length >> 1];
@@ -184,5 +184,5 @@ for (const [k, ss] of T) {
   }
   await writeFile(new URL(`f_${k}.json`, OUT), JSON.stringify({ sz, s: meta })); pages.push(k);
 }
-data.facades = { t: pages }; await writeFile(FD, JSON.stringify(data));
+
 console.log(`${pages.length} rutor, ${(bytes / 1e6).toFixed(1)} MB, ${(mp / 1e6).toFixed(0)} Mpixel, ${((Date.now() - t0) / 1000) | 0} s`);

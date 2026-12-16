@@ -83,10 +83,10 @@ function clipHalf(poly, fa, fb, fc) {
 }
 
 class Buf {
-  constructor() { this.pos = []; this.nor = []; this.col = []; this.uv = []; this.win = []; }
+  constructor() { this.pos = []; this.nor = []; this.col = []; this.uv = []; this.win = []; this.fas = []; }
   v(x, y, z, nx, ny, nz, c, u = 0, w = 0, win = 0) {
     // aWin = fönstertyp + 10 × fasadmaterial (ett attribut räcker för båda)
-    this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.col.push(c.r, c.g, c.b); this.uv.push(u, w); this.win.push(win + 10 * curFm);
+    this.pos.push(x, y, z); this.nor.push(nx, ny, nz); this.col.push(c.r, c.g, c.b); this.uv.push(u, w); this.win.push(win + 10 * curFm); this.fas.push(curFas[0], curFas[1], curFas[2], curFas[3]);
   }
   geometry(withWin) {
     const g = new THREE.BufferGeometry();
@@ -96,6 +96,7 @@ class Buf {
     if (withWin) {
       g.setAttribute('aWallUv', new THREE.Float32BufferAttribute(this.uv, 2));
       g.setAttribute('aWin', new THREE.Float32BufferAttribute(this.win, 1));
+      if (withWin === 'wall') g.setAttribute('aFas', new THREE.BufferAttribute(new Uint8Array(this.fas), 4, true));
     }
     return g;
   }
@@ -108,10 +109,10 @@ function wallMaterial() {
   const m = (_wallMat = new THREE.MeshLambertMaterial({ vertexColors: true }));
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWallUv = aWallUv; vFm = floor((aWin + 0.5) / 10.0); vWin = aWin - vFm * 10.0;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 aWallUv;\nattribute float aWin;\nattribute vec4 aFas;\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;\nvarying vec4 vFas;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFas = aFas; vWallUv = aWallUv; vFm = floor((aWin + 0.5) / 10.0); vWin = aWin - vFm * 10.0;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;\nfloat hsh0(vec2 p) { return step(0.5, fract(dot(floor(p / 40.0), vec2(0.37, 0.71)))); }')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vWallUv;\nvarying float vWin;\nvarying float vFm;\nvarying vec4 vFas;\nfloat hsh0(vec2 p) { return step(0.5, fract(dot(floor(p / 40.0), vec2(0.37, 0.71)))); }')
       .replace('#include <map_fragment>', `
         {
           float fmat = vFm;
@@ -123,7 +124,7 @@ function wallMaterial() {
           vec3 base = diffuseColor.rgb;
           // Fasadmaterial i meter (ungefärlig skala: fönsterruta 3,4 m, våning 3,1 m)
           if (fmat > 0.5 && vWallUv.y >= 0.0) {
-            float us = (vWin > 2.5 && vWin < 3.5) ? 4.6 : (vWin > 1.5 && vWin < 2.5) ? 1.8 : 3.4;
+            float us = max(1.0, fract(vFas.w * 2.0) * 8.0);
             vec2 m = vec2(vWallUv.x * us, vWallUv.y * 3.1);
             vec2 fm2 = fwidth(m);
             float px = max(fm2.x, fm2.y);
@@ -173,16 +174,16 @@ function wallMaterial() {
             float fr = pow(1.0 - abs(dot(V, Nn)), 3.0), up = dot(R, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
             glass = mix(glass, mix(vec3(0.10, 0.11, 0.10), vec3(0.42, 0.55, 0.70), smoothstep(-0.05, 0.2, up)), 0.38 + 0.5 * fr);
           }
-          glass = mix(glass, base, 0.2);
+          glass = mix(glass, vec3(dot(base, vec3(0.333))), 0.12);
           if (vWallUv.y < 0.0) {
             // Sockel under golvnivån (hus i sluttning)
             col = mix(vec3(0.2, 0.195, 0.185), base * 0.5, 0.25); avg = col;
-          } else if (vWin > 4.5 && vWallUv.y < 1.0) {
+          } else if (vWin > 4.5 && vWin < 5.5 && vWallUv.y < 1.0) {
             // Skyltfönster i bottenvåningen med skyltband ovanför
             float w = smoothstep(0.05, 0.08, c.x) * (1.0 - smoothstep(0.92, 0.95, c.x)) * smoothstep(0.08, 0.11, c.y) * (1.0 - smoothstep(0.74, 0.77, c.y));
             float sign = smoothstep(0.80, 0.82, c.y) * (1.0 - smoothstep(0.94, 0.96, c.y));
-            vec3 shop = vec3(0.16, 0.15, 0.13) + vec3(0.12, 0.1, 0.06) * (1.0 - c.y);
-            col = mix(mix(base * 0.85, vec3(0.08, 0.09, 0.1), sign), shop, w);
+            vec3 shop = mix(glass, vec3(0.13, 0.12, 0.11), 0.35);
+            col = mix(mix(base * 0.9, base * 0.45, sign), shop, w);
             avg = mix(base, shop, 0.5);
           } else if (vWin > 5.5 && vWin < 6.5) {
             // Ornamenterad fasad: höga spröjsade fönster med ljus stenomfattning,
@@ -201,31 +202,27 @@ function wallMaterial() {
             col = mix(col, g3, w);
             col *= 1.0 - 0.18 * lintel * (1.0 - smoothstep(y1 + 0.11, y1 + 0.13, c.y)) * step(y1 + 0.115, c.y);
             avg = mix(base, trim, 0.25) * 0.85 + glass * 0.15;
-          } else if (vWin > 0.5 && vWin < 1.5 || vWin > 4.5) {
-            // Vanliga fönster i rader per våning
-            float w = smoothstep(0.24, 0.27, c.x) * (1.0 - smoothstep(0.73, 0.76, c.x)) * smoothstep(0.26, 0.29, c.y) * (1.0 - smoothstep(0.76, 0.79, c.y));
-            float sill = smoothstep(0.22, 0.24, c.y) * (1.0 - smoothstep(0.26, 0.27, c.y)) * step(0.24, c.x) * step(c.x, 0.76);
-            float kf = smoothstep(0.225, 0.235, c.x) * (1.0 - smoothstep(0.765, 0.775, c.x)) * smoothstep(0.235, 0.245, c.y) * (1.0 - smoothstep(0.805, 0.815, c.y));
-            float post = 1.0 - smoothstep(0.010, 0.018, abs(c.x - 0.5));
+          } else if (vWin > 0.5 && vWin < 1.5 || vWin > 2.5 && vWin < 3.5 || vWin > 4.5) {
+            // Fönster i rader per våning, med husets uppmätta mått (vFas). Karm och poster i meter.
+            float pit = max(1.0, fract(vFas.w * 2.0) * 8.0), kx = 0.09 / pit, ky = 0.03, ax = fw.x * 0.7, ay = fw.y * 0.7;
+            float x0 = 0.5 - vFas.x * 0.5, x1 = 0.5 + vFas.x * 0.5, y0 = vFas.y, y1 = vFas.z, wm = vFas.x * pit;
+            if (vWin > 6.5) y1 -= 1.3 * abs(c.x - 0.5) * abs(c.x - 0.5) / max(0.01, vFas.x * vFas.x); // spetsbåge
+            float kf = smoothstep(x0 - ax, x0 + ax, c.x) * (1.0 - smoothstep(x1 - ax, x1 + ax, c.x)) * smoothstep(y0 - ay, y0 + ay, c.y) * (1.0 - smoothstep(y1 - ay, y1 + ay, c.y));
+            float w = smoothstep(x0 + kx - ax, x0 + kx + ax, c.x) * (1.0 - smoothstep(x1 - kx - ax, x1 - kx + ax, c.x)) * smoothstep(y0 + ky - ay, y0 + ky + ay, c.y) * (1.0 - smoothstep(y1 - ky - ay, y1 - ky + ay, c.y));
+            float np = wm > 1.9 ? 3.0 : wm > 1.0 ? 2.0 : 1.0, pf = (c.x - x0) / max(0.01, x1 - x0) * np;
+            float post = np > 1.5 && pf > 0.5 && pf < np - 0.5 ? 1.0 - smoothstep(0.03, 0.03 + ax * np / max(0.05, vFas.x), abs(fract(pf + 0.5) - 0.5) * wm / np) : 0.0;
             float lum = dot(base, vec3(0.333));
-            vec3 karm = lum > 0.35 ? vec3(0.20, 0.19, 0.18) + 0.25 * hsh0(wid) * vec3(1.0) : vec3(0.62, 0.61, 0.58);
-            col = mix(mix(base, karm, kf), mix(glass, karm, post), w) + sill * 0.08;
-            col *= 1.0 - 0.35 * kf * smoothstep(0.765, 0.80, c.y); // skugga under överkanten
-            avg = mix(base, glass, 0.24);
+            vec3 karm = vFas.w > 0.5 ? vec3(0.74, 0.73, 0.70) : lum > 0.3 ? vec3(0.16, 0.15, 0.14) : base.r > base.b * 1.8 ? vec3(0.62, 0.60, 0.56) : vec3(0.10, 0.10, 0.10);
+            float sill = smoothstep(y0 - 0.03 - ay, y0 - 0.03 + ay, c.y) * (1.0 - smoothstep(y0 - ay, y0 + ay, c.y)) * step(x0 - kx * 0.5, c.x) * step(c.x, x1 + kx * 0.5);
+            col = mix(mix(base, karm, kf), mix(glass, karm, post), w) * (1.0 - 0.22 * sill);
+            col *= 1.0 - 0.3 * w * smoothstep(y1 - 0.09, y1 - 0.03, c.y); // skugga under överkanten
+            avg = mix(base, mix(karm, glass, 0.75), vFas.x * (y1 - y0));
           } else if (vWin > 1.5 && vWin < 2.5) {
             // Glasfasad: stora rutor med smala profiler
             float f = max(1.0 - smoothstep(0.03, 0.06, c.x), 1.0 - smoothstep(0.04, 0.08, c.y));
             vec3 g2 = mix(base * 0.45, vec3(0.32, 0.42, 0.5), 0.45 + 0.2 * c.y);
             col = mix(g2, base * 1.05, f);
             avg = mix(g2, base, 0.12);
-          } else if (vWin > 2.5 && vWin < 3.5) {
-            // Villa/trähus: liten spröjsad ruta med vit karm
-            float frame = smoothstep(0.30, 0.32, c.x) * (1.0 - smoothstep(0.68, 0.70, c.x)) * smoothstep(0.30, 0.32, c.y) * (1.0 - smoothstep(0.80, 0.82, c.y));
-            float w = smoothstep(0.34, 0.36, c.x) * (1.0 - smoothstep(0.64, 0.66, c.x)) * smoothstep(0.34, 0.36, c.y) * (1.0 - smoothstep(0.76, 0.78, c.y));
-            float bar = 1.0 - smoothstep(0.0, 0.015, abs(c.x - 0.5)) * 0.0;
-            bar = step(0.012, abs(c.x - 0.5));
-            col = mix(mix(base, vec3(0.85), frame), glass, w * bar);
-            avg = mix(base, vec3(0.5), 0.15);
           } else if (vWin > 3.5 && vWin < 4.5) {
             // Lärkpanel: tätt stående lister i olika nyans
             float s = fract(vWallUv.x * 9.0);
@@ -274,66 +271,6 @@ float rN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return m;
 }
 
-// ---------- Fasadfoton ----------
-// Väggarna ritas en gång till med foton ur kommunens snedbilder (scripts/facades.mjs), i samma plan
-// men med djupförskjutning. Fotot bär sitt eget ljus, så ytan ljussätts som marken (normal uppåt).
-// strips: [hus, ring, sida, x, y, w, h, y0, y1, px/m, mask]
-export function facadeGeometries(buildings, meta) {
-  const pages = meta.sz.map(() => ({ pos: [], uv: [] }));
-  for (const [bi, ri, pg, X, Y, W, H, y0, y1, res, mask] of meta.s) {
-    const b = buildings[bi]; if (!b) continue;
-    const wt0 = b.wt ?? 1, P0 = wt0 === 0 ? 0.2 : wt0 === 5 ? 0.15 : wt0 === 2 ? 0.3 : 0.65, g = (b.g || 0) + Math.max(P0, (b.gx || 0) + 0.2);
-    const parts = partsOf(b, b.r, g), base = b.b ? b.b + g : Math.min(b.g || 0, b.gm ?? b.g ?? 0) - 0.4;
-    let r = ri ? b.ho[ri - 1] : b.r; if ((signedArea(r) > 0) === (ri === 0)) r = r.slice().reverse();
-    const [pw, ph] = meta.sz[pg], { pos, uv } = pages[pg], para = parapetOf(b, g, base); let u = 0;
-    const put = (p, y, s) => { pos.push(p[0], y, p[1]); uv.push((X + Math.min(W, s * res)) / pw, 1 - (Y + Math.max(0, Math.min(H, (y1 - y) * res))) / ph); };
-    for (let i = 0; i < r.length; i++) {
-      if (mask[i] !== '1') continue;
-      const a = r[i], c = r[(i + 1) % r.length], len = Math.hypot(c[0] - a[0], c[1] - a[1]), ts = breaks(parts, a, c);
-      for (let k = 0; k < ts.length - 1; k++) {
-        const p0 = lerp2(a, c, ts[k]), p1 = lerp2(a, c, ts[k + 1]), mx = (p0[0] + p1[0]) / 2, mz = (p0[1] + p1[1]) / 2, P = partAt(parts, mx, mz) || nearestPart(parts, mx, mz), up = para && !P.pitched ? para : 0;
-        const h0 = Math.max(base + 0.5, minPlane(P.planes, p0[0], p0[1])) + up, h1 = Math.max(base + 0.5, minPlane(P.planes, p1[0], p1[1])) + up, u0 = u + len * ts[k], u1 = u + len * ts[k + 1];
-        put(p0, base, u0); put(p1, base, u1); put(p1, h1, u1); put(p0, base, u0); put(p1, h1, u1); put(p0, h0, u0);
-      }
-      u += len;
-    }
-  }
-  return pages.map(({ pos, uv }) => {
-    const g = new THREE.BufferGeometry(), n = new Float32Array(pos.length); for (let i = 1; i < n.length; i += 3) n[i] = 1;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    return g;
-  });
-}
-// Laddar rutorna nära kameran, en i taget, och släpper dem som hamnat långt bort
-export function facadeTiles(buildings, data, dir, version, renderer) {
-  const m = data.ortho2, w = m.sx / m.nx, h = m.sz / m.nz, group = new THREE.Group(); group.name = 'fasadfoton'; group.userData.noExport = true;
-  const tiles = data.facades.t.map((k) => { const [i, j] = k.split('_').map(Number); return { k, x: m.x0 + i * w, z: m.z0 + j * h, meshes: null, busy: false }; }), loader = new THREE.TextureLoader();
-  let busy = false;
-  const drop = (t) => { for (const q of t.meshes) { group.remove(q); q.geometry.dispose(); q.material.map.dispose(); q.material.dispose(); } t.meshes = null; };
-  return {
-    group, tiles,
-    update(pos, radius) {
-      let next = null;
-      for (const t of tiles) {
-        t.d = Math.hypot(Math.max(t.x - pos.x, 0, pos.x - t.x - w), Math.max(t.z - pos.z, 0, pos.z - t.z - h));
-        if (t.meshes) { if (t.d > radius + 200) drop(t); } else if (t.d < radius && !t.busy && !t.failed && (!next || t.d < next.d)) next = t;
-      }
-      if (busy || !next) return;
-      busy = next.busy = true;
-      (async () => {
-        const meta = await (await fetch(new URL(`f_${next.k}.json`, dir).href + version)).json(), geo = facadeGeometries(buildings, meta), out = [];
-        for (let p = 0; p < geo.length; p++) {
-          const tex = await loader.loadAsync(new URL(`f_${next.k}_${p}.webp`, dir).href + version);
-          tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-          const q = new THREE.Mesh(geo[p], new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
-          q.userData.noCast = true; q.castShadow = false; q.receiveShadow = false; out.push(q);
-        }
-        next.meshes = out; for (const q of out) group.add(q);
-      })().catch(() => { next.failed = true; }).finally(() => { busy = next.busy = false; });
-    },
-  };
-}
-
 const tmpC = new THREE.Color();
 const lin = (hex) => tmpC.set(hex).clone();
 
@@ -342,6 +279,8 @@ const weathered = (c) => { const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; return
 
 // Våningsmönstret räknas från husets markplan (husen står på terrängen)
 let floorBase = 0, curFm = 0;
+// Fönstrens mått för huset: bredd (andel av fönsteravståndet), under- och överkant (andel av våningen), avstånd/16 + 0,5 för ljus karm
+let curFas = [0, 0, 0, 0], curPitch = 3.4;
 function addWall(buf, a, b, y0, ya, yb, c, u0, len, uScale, fh, win, nx, nz) {
   // Fyrhörning från y0 upp till ya (vid a) och yb (vid b)
   const u1 = u0 + len / uScale, v0 = (y0 - floorBase) / fh, va = (ya - floorBase) / fh, vb = (yb - floorBase) / fh;
@@ -399,23 +338,33 @@ function breaks(parts, a, b, ring = null) {
 }
 const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
+// Väggbit med fönster bara i hela våningar mellan y0 och y1 (resten slät), så att inga fönster kapas av tak
+function addWindows(buf, p0, p1, y0, y1, c, u, len, uScale, fh, win, nx, nz) {
+  const put = (a, b, w) => { if (b - a > 0.02) addWall(buf, p0, p1, a, b, b, c, u, len, uScale, fh, w, nx, nz); };
+  if (!win || win === 2 || win === 4) return put(y0, y1, win);
+  const top = curFas[2] / 255, bot = curFas[1] / 255, n0 = Math.max(0, Math.ceil((y0 - floorBase) / fh - bot + 0.05)), n1 = Math.floor((y1 - floorBase) / fh + 1 - top - 0.06), a = n0 ? floorBase + n0 * fh : y0, b = Math.min(y1, floorBase + n1 * fh);
+  if (b <= a + 0.1) return put(y0, y1, 0);
+  put(y0, a, 0); put(a, b, win); put(b, y1, 0);
+}
+// Fackindelning: helt antal fönster per väggsida; för korta sidor blir släta
+const bays = (len, win) => (win === 2 || win === 4 || !win ? [win === 2 ? 1.8 : 3.4, win] : len < (curFas[0] / 255) * curPitch + 0.5 ? [curPitch, 0] : [len / Math.max(1, Math.round(len / curPitch)), win]);
+
 // Ytterväggar längs en ring, upp till taket. Fönster till takfoten, gavelspetsen utan.
 // parapet > 0: takbrädd där taket är platt.
-function emitWalls(buf, ring, outward, base, parts, c, win, fh, parapet = 0, inner = c) {
+function emitWalls(buf, ring, outward, base, parts, c0, win0, fh, parapet = 0, inner = c0, sides = null, c2 = null) {
   let r = ring;
   if ((signedArea(r) > 0) === outward) r = r.slice().reverse();
-  const uScale = win === 3 ? 4.6 : win === 2 ? 1.8 : 3.4;
   let u = 0;
   for (let i = 0; i < r.length; i++) {
     const a = r[i], b = r[(i + 1) % r.length];
     const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
     if (len < 0.05) continue;
-    const nx = -dz / len, nz = dx / len, ts = breaks(parts, a, b);
+    const nx = -dz / len, nz = dx / len, ts = breaks(parts, a, b), [uScale, win] = bays(len, +(sides?.[i] || 0) & 1 ? 0 : win0), c = c2 && +(sides?.[i] || 0) & 2 ? c2 : c0; u = 0;
     for (let k = 0; k < ts.length - 1; k++) {
       const p0 = lerp2(a, b, ts[k]), p1 = lerp2(a, b, ts[k + 1]), sl = len * (ts[k + 1] - ts[k]);
       const mx = (p0[0] + p1[0]) / 2, mz = (p0[1] + p1[1]) / 2, P = partAt(parts, mx, mz) || nearestPart(parts, mx, mz);
       const h0 = Math.max(base + 0.5, minPlane(P.planes, p0[0], p0[1])), h1 = Math.max(base + 0.5, minPlane(P.planes, p1[0], p1[1])), lo = Math.min(h0, h1);
-      addWall(buf, p0, p1, base, lo, lo, c, u / uScale, sl, uScale, fh, win, nx, nz);
+      addWindows(buf, p0, p1, base, lo, c, u / uScale, sl, uScale, fh, win, nx, nz);
       if (Math.abs(h0 - h1) > 0.02) addWall(buf, p0, p1, lo, h0, h1, c, u / uScale, sl, uScale, fh, 0, nx, nz);
       if (parapet && !P.pitched) {
         const t = 0.3, up = parapet, q0 = [p0[0] - nx * t, p0[1] - nz * t], q1 = [p1[0] - nx * t, p1[1] - nz * t];
@@ -432,7 +381,6 @@ function emitWalls(buf, ring, outward, base, parts, c, win, fh, parapet = 0, inn
 // base: glipa mellan delarna (b.km) – väggen går då ned till marken
 function emitSteps(buf, rings, parts, c, win, fh, base = null) {
   const inside = (x, z) => inRing(x, z, rings[0]) && !rings.slice(1).some((h) => inRing(x, z, h));
-  const uScale = win === 3 ? 4.6 : win === 2 ? 1.8 : 3.4;
   for (const p of parts) for (const e of p.edges) {
     if (e.ext && base == null) continue;
     const a = e.b, b = e.a, ts = breaks(parts, a, b, rings); // omvänd ordning: utåtnormal = (nx, nz)
@@ -445,8 +393,8 @@ function emitSteps(buf, rings, parts, c, win, fh, base = null) {
       const h0 = minPlane(p.planes, p0[0], p0[1]), h1 = minPlane(p.planes, p1[0], p1[1]), g0 = minPlane(n.planes, p0[0], p0[1]), g1 = minPlane(n.planes, p1[0], p1[1]);
       if (h0 <= g0 + 0.03 && h1 <= g1 + 0.03) continue;
       const y0 = Math.min(g0, g1, h0, h1) - 0.15, lo = Math.min(h0, h1), L = e.L * (ts[k + 1] - ts[k]);
-      const w = lo - Math.max(g0, g1) > 2.6 ? win : 0;
-      addWall(buf, p0, p1, y0, lo, lo, c, 0, L, uScale, fh, w, e.nx, e.nz);
+      const [uScale, w] = bays(L, lo - Math.max(g0, g1) > 2.2 ? win : 0);
+      if (w) { const g2 = Math.max(g0, g1); addWall(buf, p0, p1, y0, g2, g2, c, 0, L, uScale, fh, 0, e.nx, e.nz); addWindows(buf, p0, p1, g2, lo, c, 0, L, uScale, fh, w, e.nx, e.nz); } else addWall(buf, p0, p1, y0, lo, lo, c, 0, L, uScale, fh, 0, e.nx, e.nz);
       if (Math.abs(h0 - h1) > 0.02) addWall(buf, p0, p1, lo, h0, h1, c, 0, L, uScale, fh, 0, e.nx, e.nz);
     }
   }
@@ -743,6 +691,14 @@ function parapetOf(b, g, base) {
   return !b.dt && (b.c || eave - base > 7) && Math.abs(signedArea(b.r)) > 60 ? (b.c ? 0.6 : 0.4) : 0;
 }
 
+// Våningsindelning: golvets nivå och våningshöjd (delas med scripts/facade-measure.mjs)
+export function floorsOf(b) {
+  const wt = b.wt ?? 1, g = (b.g || 0) + Math.max(wt === 0 ? 0.2 : wt === 5 ? 0.15 : wt === 2 ? 0.3 : 0.65, (b.gx || 0) + 0.2), base = b.b ? b.b + g : Math.min(b.g || 0, b.gm ?? b.g ?? 0) - 0.4;
+  const eave = Math.max(g + (b.b || 0) + 1, b.e + (b.rp ? b.g || 0 : g)), fb = !b.b && g - base > 1.6 ? base + 0.4 : g; let fh = b.fh || (wt === 3 ? 2.8 : 3.1);
+  if (b.rp && !b.b) fh = Math.min(4.6, Math.max(2.4, (eave - fb) / Math.max(1, Math.round((eave - fb) / fh))));
+  if (b.ky) fh = Math.max(3.5, Math.min(9, eave - fb));
+  return { floorBase: fb, fh };
+}
 export function buildBuildings(list) {
   const walls = new Buf(), roofs = new Buf();
   const colliders = [], extras = [];
@@ -768,20 +724,22 @@ export function buildBuildings(list) {
     const heightAt = (x, z) => topOf(parts, x, z);
     // Liten nyansvariation så att lika hus inte ser kopierade ut
     const shade = 0.92 + ((i * 2654435761) % 1000) / 1000 * 0.14;
-    const wc = b.wm ? lin(b.wc).multiplyScalar(0.9) : weathered(lin(b.wc)).multiplyScalar(shade); // wm = färgen uppmätt i foto
+    const calm = (c) => { const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; return c.lerp(tmpC.setRGB(l, l, l), 0.3).multiplyScalar(0.9); }; // linjär färg i varmt solljus blir annars för mättad
+    const wc = b.wm ? calm(lin(b.wc)) : weathered(lin(b.wc)).multiplyScalar(shade); // wm = färgen uppmätt i foto
     // Takfärgen är mätt i flygfoto i solsken
     const rc = lin(b.rc); { const l = rc.r * 0.3 + rc.g * 0.59 + rc.b * 0.11; rc.lerp(tmpC.setRGB(l, l, l), 0.35).multiplyScalar(0.78 + ((i * 40503) % 100) / 1000); rc.r += 0.028; rc.g += 0.027; rc.b += 0.026; }
-    const win = b.or && (b.wt ?? 1) === 1 ? 6 : b.wt ?? 1;
+    // Skyltfönster bara i centrumkvarter; övriga hus får vanliga fönster hela vägen ned
+    const wt1 = b.wt === 5 && (!b.c || b.or || Math.abs(signedArea(ring)) < 350) ? 1 : b.wt ?? 1, win = b.ky ? 7 : wt1 === 1 && b.or && !b.fw ? 6 : wt1;
     // Fasadmaterial: data (OSM/landmärke), annars tegel för röda/bruna hus, träpanel på villor, puts i centrum
     { const w = lin(b.wc), red = w.r > w.g * 1.6 && w.r > w.b * 1.8;
       curFm = b.fm ?? (win === 3 ? (red ? 7 : 7) : win === 0 ? 0 : red && (win === 1 || win === 5) ? 1 : b.c ? 2 : eave - base > 13 ? 6 : 2); }
-    let fh = b.fh || (win === 3 ? 2.8 : 3.1);
-    // Hela våningar upp till den uppmätta takfoten
-    if (b.rp && !b.b) fh = Math.min(4.6, Math.max(2.4, (eave - floorBase) / Math.max(1, Math.round((eave - floorBase) / fh))));
+    const { fh } = floorsOf(b);
     const A = Math.abs(signedArea(ring));
     const rnd = (k) => (((i + 1) * 2654435761 + k * 40503) >>> 0) % 1000 / 1000;
     const parapet = parapetOf(b, g, base);
-    emitWalls(walls, ring, true, base, parts, wc, win, fh, parapet, rc);
+    { const q = b.fw || (win === 7 ? [4.2, 1.5, 0.2, 0.86, 0] : win === 3 ? [3.8, 1.2, 0.3, 0.76, 1] : [3.4, 1.6, 0.28, 0.78, 0]), pitch = win === 2 ? 1.8 : win === 4 ? 3.4 : Math.min(7.8, q[0]), o8 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+      curPitch = pitch; curFas = [o8(q[1] / pitch), o8(q[2]), o8(q[3]), o8(pitch / 16 + (q[4] ? 0.5 : 0))]; }
+    emitWalls(walls, ring, true, base, parts, wc, win, fh, parapet, rc, b.wx, b.w2 ? calm(lin(b.w2)) : null);
     for (const h of holes) emitWalls(walls, h, false, base, parts, wc, win, fh, parapet, rc);
     if (parts.length > 1) emitSteps(walls, [ring, ...holes], parts, wc, win, fh, b.km ? base : null);
     {
@@ -793,7 +751,7 @@ export function buildBuildings(list) {
     }
 
     // Kulturhus/landmärken: takfotslist, sockel och våningsband
-    if (b.dt && parts.length === 1 && !b.wm) {
+    if (b.dt && parts.length === 1) {
       const trim = lin(b.tc || '#efeae0');
       const plinth = wc.clone().multiplyScalar(0.55).lerp(lin('#6f6c66'), 0.5);
       addBand(walls, ring, eave - (planes ? 0.45 : 0.6), eave + (planes ? 0.02 : 0.25), planes ? 0.35 : 0.25, trim);
@@ -801,7 +759,7 @@ export function buildBuildings(list) {
       if (win !== 2 && eave - base > 7) addBand(walls, ring, base + fh - 0.12, base + fh + 0.1, 0.08, trim);
     }
     // Officiella/historiska hus: hörnkedjor och entréportal mot gatan
-    if (b.or && !b.wm) {
+    if (b.or && !b.km) {
       const fm0 = curFm; curFm = 0;
       const trim = lin(b.tc || '#efeae0');
       addQuoins(walls, ring, g + 0.1, eave - 0.6, trim);
@@ -809,7 +767,7 @@ export function buildBuildings(list) {
       if (f && eave - g > 5) addPortal(walls, f, base, g, trim);
       curFm = fm0;
     }
-    if (b.sg && !b.wm) {
+    if (b.sg) {
       const fc = facade(ring, b.sg.d);
       const h = Math.min(1.6, Math.max(0.8, (eave - base) * 0.1));
       if (fc) extras.push({ kind: 'sign', f: fc, t: b.sg.t, bg: b.sg.bg, fg: b.sg.fg, h, y: eave - h * 0.5 - (b.dt ? 0.9 : 0.4) });
@@ -843,7 +801,7 @@ export function buildBuildings(list) {
     for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
     colliders.push({ ring, base, eave, top: Math.max(top, ...(b.rp ? [eave] : [])), parts, minX: x0, maxX: x1, minZ: z0, maxZ: z1, name: b.n });
   });
-  const wallMesh = new THREE.Mesh(walls.geometry(true), wallMaterial());
+  const wallMesh = new THREE.Mesh(walls.geometry('wall'), wallMaterial());
   const roofMesh = new THREE.Mesh(roofs.geometry(true), roofMaterial());
   floorBase = 0; curFm = 0;
   return { meshes: [wallMesh, roofMesh, ...buildExtras(extras)], colliders, tris: (walls.pos.length + roofs.pos.length) / 9 };

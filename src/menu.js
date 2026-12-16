@@ -28,7 +28,7 @@ const SETTINGS = [
   ['invert', 'Titta upp / ned', [[false, 'Vanlig'], [true, 'Omvänd']]],
   ['fps', 'Visa bilder per sekund', [[false, 'Av'], [true, 'På']]],
 ];
-const CREDITS = 'Karta © OpenStreetMap · Markhöjd, ortofoto och laserdata © Lantmäteriet (CC BY 4.0 / CC0) · Fasadfoton och 3D-stadsmodell: Umeå kommun, 2019 (CC0) · Satellitbild: Sentinel-2 cloudless 2016 by EOX (Copernicus Sentinel data 2016), CC BY 4.0';
+const CREDITS = 'Karta © OpenStreetMap · Markhöjd, ortofoto och laserdata © Lantmäteriet (CC BY 4.0 / CC0) · 3D-stadsmodell och flygfoton för fasadmått: Umeå kommun, 2019 (CC0) · Satellitbild: Sentinel-2 cloudless 2016 by EOX (Copernicus Sentinel data 2016), CC BY 4.0';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const button = (cls, text, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };

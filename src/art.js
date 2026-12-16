@@ -602,6 +602,23 @@ function nearestWall(x, z, buildings) {
   return best && best.d < 45 ? best : null;
 }
 
+// Fris längs en fasad: mörka tecken på ett ljust band
+function relief(a) {
+  const g = new THREE.Group(), h = a.pv.hh * 0.62, w = 15, y = a.pv.y0 + a.pv.hh / 2, band = new THREE.MeshLambertMaterial({ color: '#cfccc4' }), dark = new THREE.MeshLambertMaterial({ color: '#1d2438' });
+  const add = (geo, mat, x, z, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; g.add(m); };
+  add(new THREE.BoxGeometry(w, h * 1.25, 0.08), band, 0, 0);
+  for (let k = 0, x = -w / 2 + 0.5; x < w / 2 - 0.4; k++, x += 0.62) {
+    if (k % 8 === 7) continue; // mellanrum vid pelarna
+    const t = (k * 5) % 4;
+    if (t === 0) add(new THREE.TorusGeometry(h * 0.33, h * 0.11, 5, 14), dark, x, 0.07);
+    else if (t === 1) add(new THREE.BoxGeometry(h * 0.2, h * 0.9, 0.08), dark, x, 0.07);
+    else if (t === 2) { add(new THREE.BoxGeometry(h * 0.16, h * 0.95, 0.08), dark, x, 0.07, 0.6); add(new THREE.BoxGeometry(h * 0.16, h * 0.95, 0.08), dark, x, 0.07, -0.6); }
+    else add(new THREE.TorusGeometry(h * 0.36, h * 0.13, 5, 12, Math.PI), dark, x, 0.07, Math.PI / 2);
+  }
+  g.position.set(a.x, gy(a.x, a.z), a.z);
+  return g;
+}
+
 export function buildArt(list = [], buildings = []) {
   const group = new THREE.Group();
   for (const a of list) {
@@ -611,7 +628,7 @@ export function buildArt(list = [], buildings = []) {
       if (v.wall) { const w = nearestWall(a.x, a.z, buildings); if (w) { const o = v.off || 0.2; a.x = w.x + w.nx * o; a.z = w.z + w.nz * o; a.pv.b = Math.atan2(w.nx, -w.nz) / RAD; } else delete a.pv; }
       if (a.pv) ang = Math.atan2(Math.sin(a.pv.b * RAD), -Math.cos(a.pv.b * RAD)) + (v.r || 0) * RAD; // framsidan mot fotografen
     }
-    if (a.pv?.y0 > 3) { a.mh = a.pv.y0 + a.pv.hh; a.mr = 1; continue; } // syns på fasadfotot
+    if (a.pv?.y0 > 3) { a.mh = a.pv.y0 + a.pv.hh; a.mr = 1; const g = relief(a); g.rotation.y = ang; group.add(g); continue; } // högt på en fasad
     const g = marker(a); if (ang != null) g.rotation.y = ang;
     group.add(g);
   }

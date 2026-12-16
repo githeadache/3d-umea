@@ -152,15 +152,13 @@ som laddas runt kameran, och en grundbild för resten. Solen i scenen står som 
 **Husens läge.** `scripts/lm-align.mjs` mäter i laserpunkterna var taket slutar för varje väggsida. Väggarnas
 fel mot laserdatan gick från 0,79 till 0,03 m i median; hus som sitter ihop flyttas tillsammans och felritade sidor justeras.
 
-**Fasader ur snedbilder.** `npm run facades` (kräver `npm run fetch-osm` först) klipper ut väggarna ur Umeå kommuns
-[flygfoton från 2019](https://opendata.umea.se/explore/dataset/flygfoton-over-umea/) (CC0, ca 750 av 10 124 bilder, ~8 GB i cachen):
-1. `oblique-cam.mjs`: fotona saknar kameralägen, så de räknas fram ur flyglinjerna och ortofotot.
-2. `oblique-refine.mjs`: varje foto riktas in mot modellens takkanter (restfel ca 5 px ≈ 0,3 m).
-3. `facades.mjs`: väljer för varje vägg fotot med bäst vinkel och fri sikt, tar nästa foto där träd skymmer, mäter
-   väggfärgen och packar allt i `data/facades/` (ca 79 MB, laddas rutvis nära kameran).
-
-Hus byggda efter 2020 års laserskanning, väggar utan fri sikt och kyrktornen behåller ritade fasader. Skyltar och
-butiker är alltså från 2019.
+**Fasader efter mått ur snedbilder.** Fasaderna är ritade, inte fotograferade: foton tagna snett uppifrån får med träd,
+skuggor och tak. `npm run facades` (kräver `npm run fetch-osm` först) mäter i stället i Umeå kommuns
+[flygfoton från 2019](https://opendata.umea.se/explore/dataset/flygfoton-over-umea/) (CC0, ~8 GB i cachen):
+1. `oblique-cam.mjs` räknar fram kameralägena, `oblique-refine.mjs` riktar in varje foto mot takkanterna.
+2. `facades.mjs` klipper ut varje vägg ur fotot med bäst vinkel och fri sikt (`scripts/.cache/strips/`, visas inte).
+3. `facade-measure.mjs` läser av väggfärg (och en andra färg), våningshöjd, fönstrens mått och avstånd samt fönsterlösa
+   väggar. Värden som är osäkra används inte; då gäller hustypens standard. Fönstren delas jämnt på varje vägg.
 
 **Träd ur laserdata.** `scripts/lm-trees.mjs` hittar trädtoppar i krontaket (2026) och ger ca 90 000 träd rätt plats
 och höjd; barr eller löv gissas ur färgen i ortofotot. I skog ritas ungefär 40 % av träden.
