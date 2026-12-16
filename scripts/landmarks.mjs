@@ -15,8 +15,8 @@
 export const LANDMARKS = [
   // Kyrkor
   { match: 'Umeå stads kyrka', fm: 1, e: 14, s: 'gabled', rh: 11, wc: '#9a4430', rc: '#3f4f4a', wt: 1,
-    tower: { at: 'west', w: 8, h: 30, spire: 20, wc: '#9a4430', rc: '#4a6b5c' } },
-  { match: 'Tegs kyrka', s: 'gabled', pitch: 40, e: 9, wc: '#e9e4d8', rc: '#3a3a3c', tower: { at: 'west', w: 5, h: 18, spire: 10, wc: '#e9e4d8', rc: '#3a3a3c' } },
+    tower: { pos: [236, 235], w: 8, h: 30, spire: 20, wc: '#9a4430', rc: '#4a6b5c' } },
+  { match: 'Tegs kyrka', s: 'gabled', pitch: 40, e: 9, wc: '#e9e4d8', rc: '#3a3a3c', tower: { at: 'west', w: 5, h: 18, spire: 1, wc: '#e9e4d8', rc: '#3a3a3c' } },
   { match: 'Ålidhemskyrkan', fm: 1, s: 'gabled', pitch: 35, wc: '#a65a40', rc: '#3a3a3c' },
   { match: 'Mariehemskyrkan', fm: 1, s: 'gabled', pitch: 35, wc: '#b5704f', rc: '#3a3a3c' },
   { match: 'Grisbackakyrkan', s: 'gabled', pitch: 35, wc: '#c9c2b4', rc: '#3a3a3c' },
@@ -27,7 +27,7 @@ export const LANDMARKS = [
 
   // Centrum kring Rådhustorget och älven
   { match: 'Rådhuset', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, e: 14, s: 'pyramidal', rh: 9, wc: '#9e4632', rc: '#2b2b2e', wt: 1,
-    tower: { at: 'north', w: 5, h: 22, spire: 9, wc: '#9e4632', rc: '#2b2b2e' } },
+    tower: { pos: [-10.7, 59.5], w: 6, h: 22, spire: 7, wc: '#9e4632', rc: '#2b2b2e' } },
   { match: 'Väven', wc: '#e4eaee', wt: 2 },
   { match: 'Tullkammaren', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, s: 'gabled', pitch: 40, wc: '#a34b36', rc: '#5a5d61' },
   { match: 'Hamnmagasinet', orn: 1, det: 1, trim: '#e6dcc6', fm: 1, s: 'gabled', pitch: 35, wc: '#a34b36', rc: '#5a5d61' },

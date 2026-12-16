@@ -2,15 +2,11 @@
 <html lang="sv">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>Drönare över Umeå – VR</title>
+  <title>Drönare över Umeå</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d3e6; font-family: system-ui, sans-serif; }
-    #status { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(10,18,28,.7); color: #e9f2f8; padding: 8px 16px; border-radius: 8px; font-size: 14px; }
-    #help { position: fixed; left: 16px; bottom: 16px; background: rgba(10,18,28,.6); color: #e9f2f8; padding: 12px 16px; border-radius: 10px; font-size: 13px; line-height: 1.6; max-width: 340px; }
-    #help b { color: #ffb347; }
-    #help summary { cursor: pointer; font-weight: 600; }
     #art { position: fixed; left: 16px; top: 16px; max-width: 380px; background: rgba(10,18,28,.72); color: #e9f2f8; padding: 12px 16px;
       border-radius: 10px; font: 14px/1.45 system-ui, sans-serif; border-left: 4px solid #ffb347; z-index: 15; }
     #art .art-n { font-weight: 700; font-size: 18px; color: #ffd27a; } #art .art-n span { font-weight: 400; font-size: 14px; color: #cfd8de; }
@@ -25,37 +21,22 @@
         linear-gradient(rgba(255,255,255,.8), rgba(255,255,255,.8)) 0 center / 6px 2px no-repeat,
         linear-gradient(rgba(255,255,255,.8), rgba(255,255,255,.8)) 100% center / 6px 2px no-repeat; }
   </style>
+  <link rel="stylesheet" href="./src/menu.css?v=37" />
 </head>
 <body>
   <div id="crosshair"></div>
   <div id="art" hidden></div>
   <div id="artphoto" hidden></div>
-  <div id="status">Laddar Umeå…</div>
-  <details id="help" open>
-    <summary>Styrning</summary>
-    <div><b>Quest (mode 2):</b> vänster spak = gas + gir, höger spak = framåt/bakåt + sidled. Avtryckare = sportläge. A/X = byt kamera, Y = återställ, B = årstid.</div>
-    <div><b>Mus + tangentbord (fri flygning):</b> klicka i bilden och sikta med musen (Esc släpper). <b>Pil upp</b>/W = gasa dit du siktar, pil ned/S = backa, ←/→ eller A/D = sidled, Space/E upp, Q ned, Shift = snabbt, C = kamera, R = återställ.</div>
-    <div><b>Handkontroll:</b> som Quest, Y/△ = kamera, X/□ = ringbanan.</div>
-    <div><b>Autopilot</b>: styr du inte på 10 s flyger drönaren en åtta över centrum och Universitetet.</div>
-    <div><b>Mobil</b>: två spakar på skärmen + dra med fingret för att titta.</div>
-    <div><b>Sikt</b>: tryck <b>V</b> för att växla siktavstånd (600–3000 m). Kortare sikt = snabbare, särskilt på Quest och mobil (börjar på 900 m). Välj i adressen med <b>?sikt=800</b>.</div>
-    <div><b>Konstrundan</b>: tryck <b>K</b> (höger spak-klick i VR, knappen Konst på mobilen) – drönaren flyger mellan Umeås offentliga konstverk och visar fakta om dem. N/B = nästa/förra.</div>
-    <div><b>Buss</b>: tryck <b>J</b> (vänster grepp i VR, LB på handkontroll) – åk med en av Ultras stadsbussar; J eller N/B byter linje, C växlar mellan vy bakom bussen och förarplatsen, styr för att kliva av. <b>L</b> visar/döljer linjerna på gatorna.</div>
-    <div><b>Trafik</b>: tryck <b>G</b> för att slå på/av bilar, bussar och gående (av från början). <button id="traffic-btn" type="button">Slå på</button></div>
-    <div><b>Årstid</b>: tryck <b>Y</b> (B på höger kontroll i VR, A på handkontroll) – vår, sommar, höst och vinter.</div>
-    <div><b>Karta</b>: rund minikarta nere till höger (i VR: titta ned åt vänster). Framåt är uppåt, N visar norr. När du åker buss syns din linje och dess hållplatser. <b>M</b> visar/döljer.</div>
-    <div><b>Exportera 3D-kartan</b> (glTF/GLB – Blender, Unity, Unreal, Godot …):
-      <button id="exp-near" type="button">Området runt mig (1,6 × 1,6 km)</button>
-      <button id="exp-all" type="button">Hela staden</button> <span id="exp-status"></span></div>
-    <div><b>Ringbanan</b> (valfri): tryck <b>T</b> eller klicka vänster spak i VR – 15 ringar under broarna, med tidtagning.</div>
-    <div style="font-size:11px;opacity:.75;margin-top:6px">Karta © OpenStreetMap · Markhöjd, ortofoto och laserdata © Lantmäteriet (CC BY 4.0 / CC0) · Fasadfoton: Umeå kommun, flygfoton 2019 (CC0) · Satellitbild: Sentinel-2 cloudless 2016 by EOX (Copernicus Sentinel data 2016), CC BY 4.0</div>
-  </details>
+  <div id="hud"><div></div><div hidden></div></div>
+  <div id="bar"></div>
+  <div id="guide"></div>
+  <main id="menu" aria-label="Meny"></main>
   <script type="importmap">
     { "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
     } }
   </script>
-  <script type="module" src="./src/main.js?v=36"></script>
+  <script type="module" src="./src/main.js?v=37"></script>
 </body>
 </html>

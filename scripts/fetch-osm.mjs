@@ -304,7 +304,8 @@ function towerFor(b, spec) {
   const [cx, cz] = centroid(ring);
   let px = cx, pz = cz;
   const dirs = { west: [-1, 0], east: [1, 0], north: [0, -1], south: [0, 1] };
-  if (spec.at !== 'center') {
+  if (spec.pos) [px, pz] = spec.pos; // uppmätt läge ur laserdatan
+  else if (spec.at !== 'center') {
     // Ytterpunkt i önskad riktning, längs byggnadens längdaxel
     const d = dirs[spec.at];
     const s = Math.sign(box.ux * d[0] + box.uz * d[1]) || 1;

@@ -623,8 +623,8 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
   group.add(nearTrees.group);
   const photos = data.facades && data.ortho2 ? facadeTiles(data.buildings, data, new URL('facades/', url), version, renderer) : null;
   if (photos) group.add(photos.group);
-  const setView = (pos, dist) => {
-    nearTrees.update(pos);
+  const setView = (pos, dist, treeR) => {
+    nearTrees.update(pos, treeR);
     photos?.update(pos, dist > 1200 ? 420 : 200);
     sharp?.update(pos, Math.min(dist, dist > 1200 ? 650 : 350));
     for (const t of tiles.values()) {

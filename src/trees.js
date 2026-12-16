@@ -393,15 +393,17 @@ export function buildNearTrees(flat) {
   const last = new THREE.Vector3(1e9, 0, 0), m = new THREE.Matrix4(), col = new THREE.Color();
   const lists = Array.from({ length: NT }, () => []);
   let shown = 0;
-  function update(pos) {
-    if (last.distanceTo(pos) < REFILL) return;
+  let R = 0; // radien följer grafiknivån (settings.js)
+  function update(pos, radius = NEAR_R) {
+    if (R === radius && last.distanceTo(pos) < REFILL) return;
+    R = radius;
     last.copy(pos);
-    nearU.value.set(pos.x, pos.y, pos.z, NEAR_R);
+    nearU.value.set(pos.x, pos.y, pos.z, R);
     for (const l of lists) l.length = 0;
     // Lite mindre radie än i shadern, så att avrundning aldrig gör att ett träd saknas helt
-    const R2 = (NEAR_R + 0.5) ** 2;
-    const c0x = Math.floor((pos.x - NEAR_R) / CELL), c1x = Math.floor((pos.x + NEAR_R) / CELL);
-    const c0z = Math.floor((pos.z - NEAR_R) / CELL), c1z = Math.floor((pos.z + NEAR_R) / CELL);
+    const R2 = (R + 0.5) ** 2;
+    const c0x = Math.floor((pos.x - R) / CELL), c1x = Math.floor((pos.x + R) / CELL);
+    const c0z = Math.floor((pos.z - R) / CELL), c1z = Math.floor((pos.z + R) / CELL);
     for (let cx = c0x; cx <= c1x; cx++) for (let cz = c0z; cz <= c1z; cz++) {
       for (const i of grid.get(cx + ',' + cz) || []) {
         const dx = flat[i] - pos.x, dy = gy[i / 4] - pos.y, dz = flat[i + 1] - pos.z;

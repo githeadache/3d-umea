@@ -19,7 +19,9 @@ export class Input {
     this.haptics = [];
     // Knapptryck köas så att även korta tryck mellan två bildrutor registreras
     this._queued = new Set();
+    this.blocked = false; this.sens = 1; this.invert = false; // menyn öppen / inställningar
     addEventListener('keydown', (e) => {
+      if (this.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
       this.keys.add(e.code);
       if (!e.repeat && e.code === 'KeyC') this._queued.add('camera');
       if (!e.repeat && e.code === 'KeyR') this._queued.add('reset');
@@ -41,13 +43,16 @@ export class Input {
     // nedtryckt musknapp fungerar också utan lås.
     this.mouse = { dx: 0, dy: 0 };
     const canvas = renderer.domElement;
-    canvas.addEventListener('click', () => { if (!renderer.xr.isPresenting) Promise.resolve(canvas.requestPointerLock?.()).catch(() => {}); });
+    canvas.addEventListener('click', (e) => { if (e.pointerType !== 'touch' && !this.blocked && !renderer.xr.isPresenting) Promise.resolve(canvas.requestPointerLock?.()).catch(() => {}); });
     addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement === canvas || e.buttons) { this.mouse.dx += e.movementX; this.mouse.dy += e.movementY; }
+      if (document.pointerLockElement === canvas || e.buttons) this.turn(e.movementX, e.movementY);
     });
     addEventListener('blur', () => this.keys.clear());
     this.touch = new TouchControls(this);
   }
+
+  // Titta med mus eller finger
+  turn(dx, dy) { this.mouse.dx += dx * this.sens; this.mouse.dy += dy * this.sens * (this.invert ? -1 : 1); }
 
   _edge(name, down, now) {
     if (down) { now.add(name); if (!this._held.has(name)) this.pressed.add(name); }
@@ -120,11 +125,19 @@ export class Input {
         this._edge('art', gp.buttons[1]?.pressed, now); // B/○: konstrundan
         this._edge('next', gp.buttons[5]?.pressed, now); // RB: nästa verk
         this._edge('bus', gp.buttons[4]?.pressed, now); // LB: åk buss / nästa linje
-        this._edge('season', gp.buttons[0]?.pressed, now); // A/✕: årstid
+        this._edge('season', gp.buttons[0]?.pressed, now); // A/✕: årstid (i menyn: välj)
+        this._edge('menu', gp.buttons[9]?.pressed, now); // Start: menyn
         if (gp.vibrationActuator) this.haptics.push(gp.vibrationActuator);
       }
     }
 
+    // Menyn är öppen: bara handkontrollens A och Start räknas
+    if (this.blocked && !session) {
+      const go = this.pressed.has('season') || this.pressed.has('menu');
+      this.pressed.clear(); if (go) this.pressed.add('menu');
+      s.throttle = s.yaw = s.pitch = s.roll = 0; s.sport = false;
+      kb = { fwd: 0, strafe: 0, up: 0 }; this.look.dx = this.look.dy = 0; this.keys.clear();
+    }
     for (const key of ['throttle', 'yaw', 'pitch', 'roll']) s[key] = Math.max(-1, Math.min(1, s[key]));
     // Utan VR och utan att spakarna används styr mus + tangentbord fritt
     const sticks = Math.abs(s.throttle) + Math.abs(s.yaw) + Math.abs(s.pitch) + Math.abs(s.roll);

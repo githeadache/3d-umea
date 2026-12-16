@@ -1,13 +1,15 @@
-// Pekskärmsstyrning för mobilen (visas vid första beröring):
+// Pekskärmsstyrning för mobilen (visas direkt på mobil, annars vid första beröring):
 //   vänster spak: upp/ned + sväng   höger spak: framåt/bakåt + sidled
-//   dra med fingret i bilden: titta/sikta   knappar: kamera, sport, ringbana, återställ
+//   dra med fingret i bilden: titta/sikta   (knapparna finns i menu.js)
+import { DEVICE } from './settings.js';
+
 export class TouchControls {
   constructor(input) {
     this.input = input;
     this.left = { x: 0, y: 0 }; this.right = { x: 0, y: 0 };
     this.sport = false; this.shown = false;
     this.last = performance.now();
-    addEventListener('touchstart', () => this.show(), { once: true, passive: true });
+    if (DEVICE === 'mobil') this.show(); else addEventListener('touchstart', () => this.show(), { once: true, passive: true });
   }
 
   show() {
@@ -21,27 +23,11 @@ export class TouchControls {
       .tc-knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
         background: rgba(233,242,248,.55); pointer-events: none; }
       .tc-lbl { position: absolute; width: 100%; top: -22px; text-align: center; font: 600 11px system-ui; color: rgba(233,242,248,.8); pointer-events: none; }
-      .tc-btns { position: fixed; right: 12px; top: 12px; display: flex; gap: 8px; z-index: 20; }
-      .tc-btns button { font: 600 13px system-ui; color: #e9f2f8; background: rgba(10,18,28,.55); border: 1px solid rgba(233,242,248,.3);
-        border-radius: 10px; padding: 9px 11px; touch-action: manipulation; }
-      .tc-btns button.on { background: #b8731f; }
-      canvas { touch-action: none; }
-      #help { display: none; }`;
+      @media (max-height: 480px) { .tc-stick { width: 116px; height: 116px; bottom: 24px; } }`;
     document.head.appendChild(css);
     this.lEl = this._stick('l', 'UPP / SVÄNG', this.left);
     this.rEl = this._stick('r', 'FRAM / SIDLED', this.right);
-    const bar = document.createElement('div');
-    bar.className = 'tc-btns';
-    const btn = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.addEventListener('click', (e) => { e.stopPropagation(); fn(b); }); bar.appendChild(b); return b; };
-    btn('Kamera', () => this.input._queued.add('camera'));
-    btn('Sport', (b) => { this.sport = !this.sport; b.classList.toggle('on', this.sport); });
-    btn('Bana', () => this.input._queued.add('course'));
-    btn('Konst', () => this.input._queued.add('art'));
-    btn('Nästa', () => this.input._queued.add('next'));
-    btn('Sikt', () => this.input._queued.add('view'));
-    btn('Trafik', () => this.input._queued.add('traffic'));
-    btn('Återställ', () => this.input._queued.add('reset'));
-    document.body.appendChild(bar);
+    document.body.classList.add('touch');
 
     // Titta: dra med ett finger någon annanstans i bilden
     const canvas = this.input.renderer.domElement;
@@ -50,8 +36,7 @@ export class TouchControls {
     canvas.addEventListener('pointermove', (e) => {
       const p = looks.get(e.pointerId);
       if (!p) return;
-      this.input.mouse.dx += (e.clientX - p[0]) * 1.6;
-      this.input.mouse.dy += (e.clientY - p[1]) * 1.6;
+      this.input.turn((e.clientX - p[0]) * 1.6, (e.clientY - p[1]) * 1.6);
       looks.set(e.pointerId, [e.clientX, e.clientY]);
     });
     const end = (e) => looks.delete(e.pointerId);

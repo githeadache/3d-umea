@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { loadCity } from './city.js';
 import { groundAt } from './terrain.js';
 import { Autopilot } from './autopilot.js';
 import { ArtTour } from './art.js';
 import { seasonU, SEASONS } from './season.js';
 import { exportCity, download } from './export.js';
+import { S, set, onChange, DEVICE, level, AutoQuality } from './settings.js';
+import { Menu } from './menu.js';
 let tour = null;
 const autopilot = new Autopilot();
 const gy = (x, z) => Math.max(0, groundAt(x, z));
@@ -16,7 +17,9 @@ import { Course } from './course.js';
 const SPAWN = { x: 0, y: 35, z: 0, yaw: Math.PI }; // över Rådhustorget, nosen mot älven
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// Grafiknivå: Auto eller vald i menyn (settings.js)
+const kind = () => (renderer.xr.isPresenting ? 'vr' : DEVICE === 'dator' ? 'dator' : 'mobil');
+renderer.setPixelRatio(Math.min(devicePixelRatio, level(kind()).pr));
 renderer.setSize(innerWidth, innerHeight);
 // Tonmappning som bara trycker ihop högdagrarna (behåller färgerna)
 renderer.toneMapping = THREE.NeutralToneMapping;
@@ -30,18 +33,15 @@ renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local');
 renderer.xr.setFoveation?.(1);
 document.body.appendChild(renderer.domElement);
-document.body.appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
 const SKY = new THREE.Color('#b9d3e6');
 scene.background = SKY;
 scene.fog = new THREE.Fog(SKY, 400, 2600);
 // Siktavstånd: bara stadsrutor inom avståndet ritas, dimman slutar där.
-// V växlar; ?sikt=800 i adressen väljer. VR och mobil börjar kortare.
+// Menyn eller V väljer, ?sikt=800 i adressen; annars bestämmer grafiknivån.
 const VIEW_STEPS = [600, 900, 1300, 2000, 3000];
-const viewParam = +new URLSearchParams(location.search).get('sikt');
-let viewDist = viewParam || (matchMedia('(pointer: coarse)').matches ? 900 : 2000);
-let viewChosen = !!viewParam;
+let viewDist = S.view || level(kind()).view;
 let haze = 1; // vinter: tätare dis
 function applyView() {
   scene.fog.near = Math.min(400, viewDist * 0.35) * haze;
@@ -64,8 +64,9 @@ const sunDir = new THREE.Vector3(0.55, 0.515, 0.657), shAt = new THREE.Vector3(1
 let shAge = 0;
 function updateShadow(pos, dt) {
   if (!SHADOWS) return;
-  const on = !renderer.xr.isPresenting;
-  if (sun.castShadow !== on) sun.castShadow = on;
+  const size = level(kind()).shadow, on = size > 0;
+  if (on && sun.shadow.mapSize.x !== size) { sun.shadow.mapSize.set(size, size); sun.shadow.map?.dispose(); sun.shadow.map = null; shAge = 99; shAt.set(1e9, 0, 0); }
+  if (sun.castShadow !== on) { sun.castShadow = on; shAge = 99; shAt.set(1e9, 0, 0); }
   shAge += dt;
   if (!on || (shAt.distanceTo(pos) < 60 && shAge < 4)) return;
   shAge = 0; shAt.copy(pos);
@@ -150,17 +151,17 @@ rig.add(arrow);
 const course = new Course(scene);
 
 const CAM_MODES = ['fpv', 'chase'];
-let camMode = 'chase';
+let camMode = S.cam;
 let lookPitch = 0; // musens upp/ned-blick (radianer, + = uppåt)
 const chaseYaw = { v: SPAWN.yaw };
 
 let city = null;
-// Trafik (bilar, bussar, gående): av från början. G växlar, ?trafik=1 i adressen slår på.
-let trafficOn = new URLSearchParams(location.search).get('trafik') === '1', trafficShown = null;
-const statusEl = document.getElementById('status');
+// Trafik (bilar, bussar, gående): av från början. Menyn eller G växlar, ?trafik=1 i adressen slår på.
+let trafficShown = null;
+seasonU.value = S.season;
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=36';
+const DATA_VERSION = '?v=37';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -172,12 +173,13 @@ loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).
   course.setGround(gy);
   tour = new ArtTour(c.art, c.grid);
   tour.attach(camera);
-  statusEl.textContent = `Umeå laddat – ${c.stats.buildings} byggnader, ${c.stats.trees} träd`;
-  console.log("city stats", JSON.stringify(c.stats));
-  setTimeout(() => statusEl.remove(), 2500);
+  console.log('city stats', JSON.stringify(c.stats));
+  c.minimap.visible = S.map;
   resetDrone();
+  quality.restart(8);
+  menu.loaded();
 }).catch((e) => {
-  statusEl.textContent = 'Kunde inte ladda kartan: ' + e.message;
+  menu.error('Kunde inte ladda kartan: ' + e.message);
   console.error(e);
 });
 
@@ -209,12 +211,13 @@ function chime(final) {
     o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.7);
   });
 }
-const closeHelp = () => document.getElementById('help')?.removeAttribute('open');
-addEventListener('keydown', closeHelp, { once: true });
-renderer.domElement.addEventListener('pointerdown', closeHelp, { once: true });
 addEventListener('pointerdown', startAudio);
 addEventListener('keydown', startAudio);
-renderer.xr.addEventListener('sessionstart', () => { startAudio(); audio?.ctx.resume(); if (!viewChosen) { viewDist = 900; applyView(); } });
+renderer.xr.addEventListener('sessionstart', () => {
+  startAudio(); audio?.ctx.resume(); applyGraphics(); quality.restart(8);
+  say('Vänster spak: höjd, sväng · höger: framåt, sidled', 8);
+});
+renderer.xr.addEventListener('sessionend', () => { applyGraphics(); menu.show(); });
 
 function updateCamera(dt) {
   const inVR = renderer.xr.isPresenting;
@@ -251,7 +254,7 @@ function updateCamera(dt) {
   // Konstrundan zoomar till samma bildvinkel som fotot
   if (!inVR) { const f = tour?.fov() ?? 80; if (Math.abs(camera.fov - f) > 0.02) { camera.fov += (f - camera.fov) * (1 - Math.exp(-dt * 2.5)); camera.updateProjectionMatrix(); } }
   skyDome.position.copy(rig.position);
-  city?.setView(rig.position, viewDist + 100);
+  city?.setView(rig.position, viewDist + 100, level(kind()).trees);
 }
 
 const _tmp = new THREE.Vector3();
@@ -270,14 +273,15 @@ function placeMinimap(dt) {
   const mm = city?.minimap;
   if (!mm) return;
   const m = mm.mesh, vr = renderer.xr.isPresenting;
-  const parent = vr ? rig : camera;
+  const parent = vr ? rig : camera, touch = document.body.classList.contains('touch');
   if (m.parent !== parent) parent.add(m);
   if (vr) {
-    m.position.set(-0.34, -0.36, -0.82); m.rotation.set(-0.5, 0.35, 0); m.scale.setScalar(0.24);
+    m.position.set(-0.5, -0.36, -0.82); m.rotation.set(-0.5, 0.35, 0); m.scale.setScalar(0.24);
   } else {
     const hh = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), hw = hh * camera.aspect;
-    const s = Math.min(hh * 0.8, hw * 0.45);
-    m.position.set(hw - s / 2 - 0.03, -hh + s / 2 + 0.03, -1); m.rotation.set(0, 0, 0); m.scale.setScalar(s);
+    // På pekskärm uppe till vänster, så att spakarna är fria
+    const s = touch ? Math.min(hh * 0.62, hw * 0.66) : Math.min(hh * 0.62, hw * 0.45), e = hh * 0.035;
+    m.position.set(touch ? -hw + s / 2 + e : hw - s / 2 - e, touch ? hh - s / 2 - e : -hh + s / 2 + e, -1); m.rotation.set(0, 0, 0); m.scale.setScalar(s);
   }
   const ride = city.bus?.riding;
   const p = ride ? ride.pos : drone.pos;
@@ -287,24 +291,100 @@ function placeMinimap(dt) {
 // Export av 3D-kartan (glTF)
 async function exportGLB(all) {
   if (!city) return null;
-  const el = document.getElementById('exp-status');
-  if (el) el.textContent = 'Exporterar …';
+  const el = menu.exp;
+  el.textContent = 'Exporterar …';
   await new Promise((r) => setTimeout(r, 30));
   try {
     const blob = await exportCity(city, city.meta, all ? {} : { center: drone.pos, radius: 800 });
     const name = all ? 'umea-3d.glb' : `umea-3d_${Math.round(drone.pos.x)}_${Math.round(drone.pos.z)}.glb`;
-    if (el) el.textContent = `Klart: ${name} (${(blob.size / 1e6).toFixed(1)} MB)`;
+    el.textContent = `Klart: ${name} (${(blob.size / 1e6).toFixed(1)} MB)`;
     return { blob, name };
   } catch (e) {
     console.error(e);
-    if (el) el.textContent = 'Exporten misslyckades: ' + e.message;
+    el.textContent = 'Exporten misslyckades: ' + e.message;
     return null;
   }
 }
-document.getElementById('exp-near')?.addEventListener('click', async () => { const r = await exportGLB(false); if (r) download(r.blob, r.name); });
-document.getElementById('exp-all')?.addEventListener('click', async () => { const r = await exportGLB(true); if (r) download(r.blob, r.name); });
+// ---------- Meny och lägen ----------
+const say = (text, ttl = 2) => { course.message = { text, ttl }; hudTimer = 0; };
+const quality = new AutoQuality();
+function applyGraphics() {
+  viewDist = S.view || level(kind()).view; applyView();
+  if (renderer.xr.isPresenting) return;
+  const pr = Math.min(devicePixelRatio, level(kind()).pr);
+  if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
+}
+// Avsluta det som pågår och flyg själv
+function goFree() {
+  if (tour?.on) tour.stop();
+  if (city?.bus?.riding) { city.bus.stopRide(); drone.pos.y += 2; drone.vel.set(0, 0, 0); }
+  if (course.active) course.setActive(false);
+  autopilot.force = autopilot.on = false; autopilot.idle = 0; hudTimer = 0;
+}
+// Läge från menyn: fly, tour (stadsrundtur), art, bus eller course
+function startMode(mode) {
+  goFree();
+  if (mode === 'course') resetDrone(); // första ringen ligger nära torget
+  if (mode === 'tour') autopilot.force = true;
+  else if (mode !== 'fly') input._queued.add(mode);
+}
+async function startVR() {
+  if (!menu.ready) return;
+  try {
+    renderer.xr.setFramebufferScaleFactor(S.quality === 'lag' ? 0.8 : 1);
+    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'layers'] });
+    await renderer.xr.setSession(session);
+    menu.hide();
+  } catch (e) { menu.error('VR gick inte att starta: ' + e.message); }
+}
+const saveExport = async (all) => { const r = await exportGLB(all); if (r) download(r.blob, r.name); };
+const menu = new Menu({
+  start(mode) {
+    // Mobil: helskärm och liggande om webbläsaren tillåter (inte iPhone)
+    if (DEVICE === 'mobil') document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+    startMode(mode);
+  },
+  vr: startVR, exportNear: () => saveExport(false), exportAll: () => saveExport(true),
+  action(name) { if (name === 'sport') input.touch.sport = !input.touch.sport; else input._queued.add(name); },
+  opened(open) { input.blocked = open; quality.restart(3); },
+});
+input.blocked = true; input.sens = S.sens; input.invert = S.invert;
+// Esc: webbläsaren släpper musen och menyn öppnas. Esc igen stänger.
+let unlockedAt = -1e9;
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && !menu.open && !renderer.xr.isPresenting) { unlockedAt = performance.now(); menu.show(); }
+});
+addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape' || e.repeat || performance.now() - unlockedAt < 300) return;
+  if (!menu.open) menu.show(); else if (menu.started) menu.hide();
+});
+onChange((key, v) => {
+  if (key === 'quality' || key === 'view' || key === 'auto') applyGraphics();
+  if (key === 'quality') quality.restart(3);
+  if (key === 'cam') camMode = v;
+  if (key === 'season') { seasonU.value = v; applySeasonLight(v); }
+  if (key === 'map' && city?.minimap) city.minimap.visible = v;
+  if (key === 'sens') input.sens = v;
+  if (key === 'invert') input.invert = v;
+  hudTimer = 0;
+});
 
-document.getElementById('traffic-btn')?.addEventListener('click', () => input._queued.add('traffic'));
+const DIRS = ['N', 'NO', 'O', 'SO', 'S', 'SV', 'V', 'NV'];
+const compass = () => DIRS[Math.round(((((-drone.yaw * 180) / Math.PI) % 360) + 360) % 360 / 45) % 8];
+const modeText = () => {
+  if (course.message) return course.message.text;
+  if (city?.bus?.riding) return city.bus.rideText();
+  if (tour?.on) return tour.hudText();
+  if (autopilot.force || autopilot.on) return 'Stadsrundtur';
+  return course.active ? course.status() : '';
+};
+// Instrumenten på skärmen (i VR ritas de på en panel i riggen, drawHud)
+function drawPageHud() {
+  const h = Math.round(drone.pos.y - gy(drone.pos.x, drone.pos.z)), fps = S.fps && quality.fps ? ` · ${Math.round(quality.fps)} b/s` : '';
+  menu.drawHud(`${h} m · ${Math.round(drone.speed * 3.6)} km/h · ${compass()}${fps}`, modeText());
+  const c = document.body.classList, step = !!(tour?.on || city?.bus?.riding);
+  c.toggle('steps', step); c.toggle('guided', step || !!autopilot.force);
+}
 
 let hudTimer = 0;
 function drawHud() {
@@ -323,36 +403,40 @@ function drawHud() {
   g.fillText(input.state.sport ? 'SPORT' : 'NORMAL', 26, 118);
   g.fillStyle = '#9fc4dd';
   g.fillText(camMode === 'fpv' ? 'FPV' : 'TREDJE PERSON', 160, 118);
-  const heading = ((-drone.yaw * 180) / Math.PI) % 360;
-  const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SV', 'V', 'NV'];
-  g.fillText(dirs[Math.round(((heading + 360) % 360) / 45) % 8], 420, 118);
+  g.fillText(compass(), 420, 118);
   g.fillStyle = 'rgba(255,255,255,0.15)';
   g.fillRect(26, 148, 460, 2);
   const msg = course.message;
   g.font = msg ? '700 28px system-ui, sans-serif' : '500 22px system-ui, sans-serif';
   g.fillStyle = msg ? '#ffd27a' : '#e9f2f8';
-  g.fillText(msg ? msg.text : city?.bus?.riding ? city.bus.rideText() : tour?.on ? tour.hudText() : autopilot.on ? 'AUTOPILOT · åtta över centrum och Universitetet' : course.status(), 26, 188, 460);
+  g.fillText(modeText() || course.status(), 26, 188, 460);
   hudTex.needsUpdate = true;
 }
 
 window.__renderer = renderer; window.__scene = scene;
-window.__sim = { drone, course, autopilot, get tour() { return tour; }, get city() { return city; }, setLook: (p) => { lookPitch = p; }, exportGLB, setSeason: (v) => { seasonU.value = v; applySeasonLight(v); }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; } };
+window.__sim = { drone, course, autopilot, get tour() { return tour; }, get city() { return city; }, setLook: (p) => { lookPitch = p; }, exportGLB, setSeason: (v) => { seasonU.value = v; applySeasonLight(v); }, setCam: (m) => { camMode = m; }, get camMode() { return camMode; }, settings: S, set, menu, quality, start: startMode };
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((time) => {
   timer.update(time);
   const dt = Math.min(timer.getDelta(), 0.05);
-  hud.position.y = renderer.xr.isPresenting ? -0.42 : -0.6;
+  if (city) quality.tick(timer.getDelta(), kind());
   const inp = input.poll();
   if (input.pressed.has('view')) {
     const i = VIEW_STEPS.findIndex((v) => v >= viewDist);
-    viewDist = VIEW_STEPS[(i + 1) % VIEW_STEPS.length]; viewChosen = true; applyView();
+    set('view', VIEW_STEPS[(i + 1) % VIEW_STEPS.length]);
     course.message = { text: `Sikt ${viewDist} m`, ttl: 2 }; hudTimer = 0;
   }
-  if (input.pressed.has('camera') && !city?.bus?.riding) camMode = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
+  if (input.pressed.has('menu') && !renderer.xr.isPresenting) {
+    if (!menu.open) menu.show(); else if (menu.started) menu.hide(); else menu.choose('fly');
+  }
+  if (input.pressed.has('free')) goFree();
+  if (input.pressed.has('camera') && !city?.bus?.riding) set('cam', CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length]);
   if (input.pressed.has('reset')) resetDrone();
   if (input.pressed.has('course')) { course.setActive(!course.active); hudTimer = 0; }
   // Musen siktar: sidled svänger drönaren, upp/ned är siktets lutning (flygriktning)
+  // (i konstrundan och stadsrundturen styr drönaren blicken, och bara styrning avbryter)
+  if (input.look && (tour?.on || autopilot.force)) input.look.dx = input.look.dy = 0;
   if (input.look && !renderer.xr.isPresenting) {
     drone.yaw -= input.look.dx * 0.0025;
     chaseYaw.v -= input.look.dx * 0.0025;
@@ -360,25 +444,24 @@ renderer.setAnimationLoop((time) => {
   }
   input.aim = lookPitch;
   // Vid ett fotograferat konstverk göms instrumenten, så att vyn blir ren som fotot
-  const clean = !renderer.xr.isPresenting && tour?.fov() != null; hud.visible = !clean; if (city) city.minimap.hidden = clean;
+  const clean = !renderer.xr.isPresenting && tour?.fov() != null; hud.visible = renderer.xr.isPresenting;
+  document.body.classList.toggle('clean', clean); if (city) city.minimap.hidden = clean || (menu.open && !renderer.xr.isPresenting);
   crosshair.style.display = !renderer.xr.isPresenting && camMode === 'fpv' && !clean ? 'block' : 'none';
 
   // Konstrundan: K startar/avslutar, N/B nästa/förra verk
   if (tour && input.pressed.has('art')) {
     if (tour.on) { tour.stop(); course.message = { text: 'Konstrundan avslutad', ttl: 2 }; }
-    else { if (course.active) course.setActive(false); closeHelp(); tour.start(drone.pos); course.message = { text: 'Konstrundan – luta dig tillbaka', ttl: 3 }; }
+    else { goFree(); tour.start(drone.pos); course.message = { text: 'Konstrundan – luta dig tillbaka', ttl: 3 }; }
     hudTimer = 0;
   }
   // Bussar: J (Quest: vänster grepp) åker med / byter linje, L visar/döljer linjerna
   const bus = city?.bus;
   if (bus?.lines.length && input.pressed.has('bus')) {
-    if (tour?.on) tour.stop();
-    if (course.active) course.setActive(false);
-    closeHelp();
+    if (!bus.riding) goFree();
     const cur = bus.riding ? bus.riding.li : -1;
     const ln = bus.ride((cur + 1) % bus.lines.length, drone.pos);
     bus.lookYaw = 0; lookPitch = bus.view === 'chase' ? -0.32 : -0.08;
-    course.message = { text: `Buss ${ln.ref} – luta dig tillbaka (J byter linje)`, ttl: 3 }; hudTimer = 0;
+    course.message = { text: `Buss ${ln.ref} – luta dig tillbaka`, ttl: 3 }; hudTimer = 0;
   }
   if (bus?.riding && (input.pressed.has('next') || input.pressed.has('prev'))) {
     const n = bus.lines.length, li = (bus.riding.li + (input.pressed.has('next') ? 1 : n - 1)) % n;
@@ -394,17 +477,16 @@ renderer.setAnimationLoop((time) => {
   }
   // Årstid: Y (B på höger Quest-kontroll, A på handkontroll) – vår, sommar, höst, vinter
   if (city?.minimap && input.pressed.has('map')) {
-    city.minimap.visible = !city.minimap.visible;
+    set('map', !city.minimap.visible);
     course.message = { text: city.minimap.visible ? 'Karta visas' : 'Karta dold', ttl: 2 }; hudTimer = 0;
   }
   if (input.pressed.has('season')) {
-    seasonU.value = (seasonU.value + 1) % 4;
-    applySeasonLight(seasonU.value);
+    set('season', (seasonU.value + 1) % 4);
     course.message = { text: SEASONS[seasonU.value].text, ttl: 2.5 }; hudTimer = 0;
   }
   if (city && input.pressed.has('traffic')) {
-    trafficOn = !trafficOn;
-    course.message = { text: trafficOn ? 'Trafik på' : 'Trafik av', ttl: 2 }; hudTimer = 0;
+    set('traffic', !S.traffic);
+    course.message = { text: S.traffic ? 'Trafik på' : 'Trafik av', ttl: 2 }; hudTimer = 0;
   }
   if (bus && input.pressed.has('lines')) {
     bus.setLinesVisible(!bus.linesVisible);
@@ -414,7 +496,7 @@ renderer.setAnimationLoop((time) => {
   if (tour?.on && input.pressed.has('prev')) { tour.next(-1); hudTimer = 0; }
   // Autopilot när ingen styr på 10 s (inte under ringbanan)
   const f = inp.free;
-  const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view', 'season', 'map', 'traffic'];
+  const menuKeys = ['art', 'next', 'prev', 'bus', 'lines', 'view', 'season', 'map', 'traffic', 'menu', 'free'];
   const steering = [...input.pressed].some((k) => !menuKeys.includes(k) && !(k === 'camera' && bus?.riding)) ||
     Math.abs(inp.throttle) + Math.abs(inp.yaw) + Math.abs(inp.pitch) + Math.abs(inp.roll) > 0.05 ||
     (f && (f.fwd || f.strafe || f.up));
@@ -422,20 +504,20 @@ renderer.setAnimationLoop((time) => {
   // I bussen får man titta runt med musen; styrning (spakar, tangenter) kliver av
   if (bus?.riding && steering) {
     bus.stopRide(); drone.pos.y += 2; drone.vel.set(0, 0, 0);
-    course.message = { text: 'Du klev av bussen – J för att åka igen', ttl: 3 }; hudTimer = 0;
+    course.message = { text: 'Du klev av bussen', ttl: 3 }; hudTimer = 0;
   }
-  if (tour?.on && active) { tour.stop(); course.message = { text: 'Konstrundan pausad – K för att fortsätta', ttl: 3 }; hudTimer = 0; }
-  const auto = city && autopilot.tick(dt, active, course.active || tour?.on || !!bus?.riding);
-  const riding = !!bus?.riding, shown = trafficOn + '|' + riding;
+  if (autopilot.force && steering) { goFree(); say('Du flyger själv'); }
+  if (tour?.on && steering) { tour.stop(); course.message = { text: 'Konstrundan avbruten', ttl: 3 }; hudTimer = 0; }
+  const auto = city && (autopilot.force || autopilot.tick(dt, active, !S.idle || menu.open || course.active || tour?.on || !!bus?.riding));
+  const riding = !!bus?.riding, shown = S.traffic + '|' + riding;
   if (city && trafficShown !== shown) {
     if (trafficShown === null) city.traffic?.update(dt, bus?.buses, drone.pos); // tänder trafikljusen
-    trafficShown = shown; city.setTraffic(trafficOn, riding);
-    const tb = document.getElementById('traffic-btn'); if (tb) tb.textContent = trafficOn ? 'Slå av' : 'Slå på';
+    trafficShown = shown; city.setTraffic(S.traffic, riding);
   }
-  if (trafficOn || riding) bus?.update(dt);
+  if (S.traffic || riding) bus?.update(dt);
   // Färre bilar i VR (Quest-processorn)
-  if (trafficOn && city?.traffic) { const want = renderer.xr.isPresenting ? 190 : city.traffic.cars.length; if (city.traffic.active !== want) city.traffic.setActive(want); }
-  if (trafficOn) city?.traffic?.update(dt, bus?.buses, drone.pos);
+  if (S.traffic && city?.traffic) { const want = renderer.xr.isPresenting ? 190 : city.traffic.cars.length; if (city.traffic.active !== want) city.traffic.setActive(want); }
+  if (S.traffic) city?.traffic?.update(dt, bus?.buses, drone.pos);
   for (const name of bus?.events || []) { course.message = { text: name, ttl: 4 }; hudTimer = 0; }
   if (bus?.riding) {
     if (input.look && !renderer.xr.isPresenting) bus.lookYaw = THREE.MathUtils.clamp((bus.lookYaw || 0) - input.look.dx * 0.0025, -2.6, 2.6);
@@ -470,7 +552,7 @@ renderer.setAnimationLoop((time) => {
 
   placeMinimap(dt);
   hudTimer -= dt;
-  if (hudTimer <= 0) { drawHud(); hudTimer = 0.15; }
+  if (hudTimer <= 0) { if (renderer.xr.isPresenting) drawHud(); else drawPageHud(); hudTimer = 0.15; }
   renderer.render(scene, camera);
 });
 

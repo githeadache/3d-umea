@@ -802,7 +802,7 @@ export class ArtTour {
     this.panel.innerHTML = `<div class="art-n">${esc(a.n)}${a.alt ? ` <span>(${esc(a.alt)})</span>` : ''}</div>` +
       (meta ? `<div class="art-m">${esc(meta)}</div>` : '') + (kind ? `<div class="art-k">${esc(kind.charAt(0).toUpperCase() + kind.slice(1))}</div>` : '') +
       (a.d ? `<div class="art-d">${esc(a.d)}</div>` : '') +
-      `<div class="art-f">Konstrundan · verk ${this.i + 1} av ${this.list.length} · N nästa, B förra, K avsluta · Källa: OpenStreetMap${a.ph ? ' · foto: Wikimedia Commons' : ''}</div>`;
+      `<div class="art-f">Konstrundan · verk ${this.i + 1} av ${this.list.length}<span class="art-keys"> · N nästa, B förra, K avsluta</span> · Källa: OpenStreetMap${a.ph ? ' · foto: Wikimedia Commons' : ''}</div>`;
     this.panel.hidden = false;
   }
 

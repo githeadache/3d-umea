@@ -161,7 +161,7 @@ och höjd; barr eller löv gissas ur färgen i ortofotot. I skog ritas ungefär 
 Stegen körs av `npm run fetch-osm`, eller var för sig (`node scripts/lm-roofs.mjs` osv., en i taget: alla skriver
 `data/umea.json`).
 
-**Trafik av/på.** Bilar (även parkerade), bussar och gående är av från början. **G** (knappen Trafik på mobilen)
+**Trafik av/på.** Bilar (även parkerade), bussar och gående är av från början. **G** eller menyn
 växlar, `?trafik=1` slår på direkt. Skuggor ritas på dator men inte i VR och mobil; `?skugga=0` stänger av.
 
 **Torg och trottoarer.** Parkeringar har asfalt med uppmålade platser längs ytans längsta kant, torg
@@ -186,6 +186,15 @@ Bara rutor inom siktavståndet ritas och dimman slutar precis där. **V** (eller
 växlar mellan 600, 900, 1300, 2000 och 3000 m; `?sikt=800` i adressen väljer direkt. I VR och på mobil
 börjar sikten på 900 m. Mätt över centrum: 900 m sikt ger ca 385 000 trianglar och 58 ritanrop,
 mot ca 1 miljon trianglar när hela staden ritas.
+
+## Meny, inställningar och grafik
+
+Sidan börjar i en meny där man väljer läge: *Flyg själv*, *Stadsrundtur*, *Konstrundan*, *Åk buss* eller *Ringbanan*, och
+*Starta i VR* om webbläsaren har stöd. Esc eller knappen *Meny* öppnar den igen. Inställningarna sparas i webbläsaren
+(`src/settings.js`, `src/menu.js`).
+
+Grafiken står på *Auto*: den börjar på en nivå som passar dator, mobil eller VR, mäter bilder per sekund och sänker
+upplösning, sikt, skuggor och antalet detaljerade träd om det går trögt. Låg, Medel och Hög låser nivån.
 
 ## Konstrundan (Art lovers flight)
 
@@ -229,7 +238,7 @@ får ett snölager som lägger snö på uppåtvända ytor.
 
 ## Exportera 3D-kartan (glTF)
 
-I hjälprutan (*Styrning*) finns två knappar: **Området runt mig** (1,6 × 1,6 km, cirka 40 MB) och **Hela staden**
+I menyn under *Export och källor* finns två knappar: **Området runt mig** (1,6 × 1,6 km, cirka 40 MB) och **Hela staden**
 (cirka 230 MB). Filen är glTF 2.0 binär (.glb) och öppnas i Blender, Unity, Unreal, Godot, three.js med flera.
 Upprepade objekt (träd, lyktor, bilar, bussar) exporteras som instanser (EXT_mesh_gpu_instancing).
 
@@ -312,7 +321,7 @@ där OSM-vägar korsar varandra utan gemensam punkt.
 
 ## Autopilot
 
-Styr du inte på 10 sekunder tar autopiloten över och flyger en åtta på ~85 m höjd: en ögla över centrum och
+Styr du inte på 30 sekunder (går att stänga av i menyn), eller väljer *Stadsrundtur*, tar autopiloten över och flyger en åtta på ~85 m höjd: en ögla över centrum och
 en runt Universitetet (~7,4 km, ~8 min per varv). Rör valfri kontroll för att ta över igen.
 
 ### Flimmer

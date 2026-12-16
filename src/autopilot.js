@@ -6,7 +6,7 @@ const C = [(E1[0] + E2[0]) / 2, (E1[1] + E2[1]) / 2];
 const A = Math.hypot(E2[0] - E1[0], E2[1] - E1[1]) / 2;
 const U = [(E2[0] - E1[0]) / (2 * A), (E2[1] - E1[1]) / (2 * A)], V = [-U[1], U[0]];
 const B = 1000; // öglornas bredd ≈ B/2 åt vardera håll
-const SPEED = 16, ALT = 85, IDLE = 10;
+const SPEED = 16, ALT = 85, IDLE = 30;
 
 export function routePoint(t) {
   const a = A * Math.sin(t), b = B * Math.sin(t) * Math.cos(t);
