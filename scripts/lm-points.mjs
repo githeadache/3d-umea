@@ -1,5 +1,5 @@
 // Laserpunkter per byggnad ur Lantmäteriets Laserdata Skog (CC0), båda skanningarna (2020 och 2026)
-// för dubbel täthet. Punkterna cachas i scripts/.cache/lm/points_v1.bin (+ .json) så att
+// för dubbel täthet. Punkterna cachas i scripts/.cache/lm/points_v2.bin (+ .json) så att
 // takanpassningen (lm-roofs.mjs) kan köras om utan nedladdning.
 // Fristående: node scripts/lm-points.mjs  (läser husen ur data/umea.json)
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -8,6 +8,8 @@ import { auth, swerefAffine, stacSearch, llBox, pip, bboxOf, keyOf } from './lm-
 
 const STAC_HOJD = 'https://api.lantmateriet.se/stac-hojd/v1';
 const PAD = 4; // m runt huset, för markpunkter
+const NEAR = 3.5; // m utanför fotavtrycket som sparas (för lm-align.mjs)
+const edgeDist = (x, z, r) => { let m = Infinity; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); m = Math.min(m, Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz)); } return m; };
 
 // Läser alla punkter (utom brus) inom LIM ur rutorna: cb(x, z, höjd ö.h., klass, ruta)
 export async function eachPoint({ ORIGIN, LIM, feats, aff, headers }, cb) {
@@ -50,9 +52,21 @@ export async function eachPoint({ ORIGIN, LIM, feats, aff, headers }, cb) {
 }
 
 // → Map nyckel → { p: Float32Array [x, z, höjd ö.h., skanning] } för punkter i fotavtrycket, g: markhöjd per skanning
-export async function roofPoints({ ORIGIN, LIM, buildings, cacheDir }) {
+// Punkter i husets nuvarande fotavtryck
+export async function roofPoints(o) {
+  const m = await nearPoints(o); if (!m) return null;
+  const out = new Map();
+  for (const b of o.buildings) {
+    const k = keyOf(b), q = m.get(k); if (!q) continue;
+    const p = []; for (let i = 0; i < q.p.length; i += 4) if (pip(q.p[i], q.p[i + 1], b.r)) p.push(q.p[i], q.p[i + 1], q.p[i + 2], q.p[i + 3]);
+    out.set(k, { p: Float32Array.from(p), g: q.g });
+  }
+  return out;
+}
+// Som ovan men även punkter upp till 3,5 m utanför
+export async function nearPoints({ ORIGIN, LIM, buildings, cacheDir }) {
   await mkdir(cacheDir, { recursive: true });
-  const fBin = new URL('points_v1.bin', cacheDir), fIdx = new URL('points_v1.json', cacheDir);
+  const fBin = new URL('points_v2.bin', cacheDir), fIdx = new URL('points_v2.json', cacheDir);
   try {
     const idx = JSON.parse(await readFile(fIdx, 'utf8')), buf = await readFile(fBin);
     const all = new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -85,7 +99,7 @@ export async function roofPoints({ ORIGIN, LIM, buildings, cacheDir }) {
     for (const o of cell) {
       const bb = o.bb;
       if (x < bb.x0 - PAD || x > bb.x1 + PAD || z < bb.z0 - PAD || z > bb.z1 + PAD) continue;
-      if (c !== 2 && pip(x, z, o.r)) o.pts.push(x, z, h, yi); else if (c === 2) o.ring[yi].push(h);
+      if (c !== 2 && (pip(x, z, o.r) || edgeDist(x, z, o.r) < NEAR)) o.pts.push(x, z, h, yi); else if (c === 2) o.ring[yi].push(h);
     }
   });
   const med = (a) => (a.length >= 3 ? a.sort((p, q) => p - q)[a.length >> 1] : null);
@@ -103,5 +117,5 @@ export async function roofPoints({ ORIGIN, LIM, buildings, cacheDir }) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   await import('./lm-login.mjs');
   const d = JSON.parse(await readFile(new URL('../data/umea.json', import.meta.url), 'utf8'));
-  await roofPoints({ ORIGIN: d.origin, LIM: d.bounds, buildings: d.buildings, cacheDir: new URL('./.cache/lm/', import.meta.url) });
+  await nearPoints({ ORIGIN: d.origin, LIM: d.bounds, buildings: d.buildings, cacheDir: new URL('./.cache/lm/', import.meta.url) });
 }

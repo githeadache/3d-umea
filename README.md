@@ -142,6 +142,19 @@ varje del. Medianfelet mot punkterna är ca 0,04 m per hus, mot 0,45 m med de en
 **Marken ur ortofoto.** `scripts/lm-ortho.mjs` gör 16 × 12 rutor à 2048 px (≈ 0,21 m/pixel, `data/ortho/`, ca 47 MB)
 som laddas runt kameran, och en grundbild för resten. Solen i scenen står som i fotot, så skuggorna stämmer.
 
+**Husens läge.** `scripts/lm-align.mjs` mäter i laserpunkterna var taket slutar för varje väggsida. Väggarnas
+fel mot laserdatan gick från 0,79 till 0,03 m i median; hus som sitter ihop flyttas tillsammans och felritade sidor justeras.
+
+**Fasader ur snedbilder.** `npm run facades` (kräver `npm run fetch-osm` först) klipper ut väggarna ur Umeå kommuns
+[flygfoton från 2019](https://opendata.umea.se/explore/dataset/flygfoton-over-umea/) (CC0, ca 750 av 10 124 bilder, ~8 GB i cachen):
+1. `oblique-cam.mjs`: fotona saknar kameralägen, så de räknas fram ur flyglinjerna och ortofotot.
+2. `oblique-refine.mjs`: varje foto riktas in mot modellens takkanter (restfel ca 5 px ≈ 0,3 m).
+3. `facades.mjs`: väljer för varje vägg fotot med bäst vinkel och fri sikt, tar nästa foto där träd skymmer, mäter
+   väggfärgen och packar allt i `data/facades/` (ca 79 MB, laddas rutvis nära kameran).
+
+Hus byggda efter 2020 års laserskanning, väggar utan fri sikt och kyrktornen behåller ritade fasader. Skyltar och
+butiker är alltså från 2019.
+
 **Träd ur laserdata.** `scripts/lm-trees.mjs` hittar trädtoppar i krontaket (2026) och ger ca 90 000 träd rätt plats
 och höjd; barr eller löv gissas ur färgen i ortofotot. I skog ritas ungefär 40 % av träden.
 
@@ -175,6 +188,10 @@ börjar sikten på 900 m. Mätt över centrum: 900 m sikt ger ca 385 000 triangl
 mot ca 1 miljon trianglar när hela staden ritas.
 
 ## Konstrundan (Art lovers flight)
+
+Vid verk med foto ställer sig drönaren där fotografen stod och zoomar till samma bildvinkel, så att fotot lägger sig över
+modellen när det visas. Vyerna står i `PHOTO_VIEW` i `src/art.js` (avlästa ur bilderna, EXIF och kartan; riktningen är en
+uppskattning där bakgrunden inte avslöjar den).
 
 Tryck **K** (höger spak-klick i VR, B/○ på handkontroll, knappen *Konst* på mobilen). Drönaren flyger mellan
 Umeås 60 namngivna offentliga konstverk och minnesmärken i OSM (Standing Man, Listen, Plensas Julia och

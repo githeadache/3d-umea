@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildBuildings, BuildingGrid } from './buildings.js';
+import { buildBuildings, BuildingGrid, facadeTiles } from './buildings.js';
 import { buildTrees, buildNearTrees } from './trees.js';
 import { buildBus } from './bus.js';
 import { snowAll } from './season.js';
@@ -621,8 +621,11 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
   const nearTrees = buildNearTrees(data.trees || []);
   nearTrees.group.userData.noExport = true; // närbilds-träden finns redan som vanliga träd
   group.add(nearTrees.group);
+  const photos = data.facades && data.ortho2 ? facadeTiles(data.buildings, data, new URL('facades/', url), version, renderer) : null;
+  if (photos) group.add(photos.group);
   const setView = (pos, dist) => {
     nearTrees.update(pos);
+    photos?.update(pos, dist > 1200 ? 420 : 200);
     sharp?.update(pos, Math.min(dist, dist > 1200 ? 650 : 350));
     for (const t of tiles.values()) {
       const dx = Math.max(t.x0 - pos.x, 0, pos.x - t.x0 - t.size), dz = Math.max(t.z0 - pos.z, 0, pos.z - t.z0 - t.size);
@@ -632,13 +635,13 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
 
   const boats = buildBoats(data.boats || [], data.piers || []);
   for (const m of boats.meshes) group.add(m);
-  const hedges = buildHedges(data.hedges);
+  const hedges = buildHedges(data.hedges, data.art);
   for (const m of hedges.meshes) group.add(m);
   const portals = buildPortals(data.portals);
   for (const m of portals.meshes) group.add(m);
   const cabs = buildCabs(data.cabs), mills = buildMills(data.mills);
   for (const m of [...cabs.meshes, ...mills.meshes]) group.add(m);
-  const art = buildArt(data.art || []);
+  const art = buildArt(data.art || [], data.buildings);
   group.add(art.group);
   const bus = buildBus(data);
   const traffic = buildTraffic(data);

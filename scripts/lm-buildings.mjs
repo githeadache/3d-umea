@@ -78,7 +78,8 @@ export const bboxOf = (r) => {
   for (const [x, z] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   return { x0, x1, z0, z1 };
 };
-export const keyOf = (b) => { const c = bboxOf(b.r); return `${Math.round((c.x0 + c.x1) * 5)},${Math.round((c.z0 + c.z1) * 5)}`; };
+// Nyckeln bygger på läget i OSM: hus som flyttats mot laserdata (lm-align.mjs) bär sin ursprungliga nyckel
+export const keyOf = (b) => { if (b.k0) return b.k0; const c = bboxOf(b.r); return `${Math.round((c.x0 + c.x1) * 5)},${Math.round((c.z0 + c.z1) * 5)}`; };
 const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 
 async function loadCache(file) { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } }

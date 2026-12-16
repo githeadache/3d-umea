@@ -160,7 +160,7 @@ let trafficOn = new URLSearchParams(location.search).get('trafik') === '1', traf
 const statusEl = document.getElementById('status');
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=35';
+const DATA_VERSION = '?v=36';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -248,6 +248,8 @@ function updateCamera(dt) {
     model.visible = true;
     if (!inVR) camera.rotation.set(-a + 0.1, 0, 0);
   }
+  // Konstrundan zoomar till samma bildvinkel som fotot
+  if (!inVR) { const f = tour?.fov() ?? 80; if (Math.abs(camera.fov - f) > 0.02) { camera.fov += (f - camera.fov) * (1 - Math.exp(-dt * 2.5)); camera.updateProjectionMatrix(); } }
   skyDome.position.copy(rig.position);
   city?.setView(rig.position, viewDist + 100);
 }
@@ -357,7 +359,9 @@ renderer.setAnimationLoop((time) => {
     lookPitch = THREE.MathUtils.clamp(lookPitch - input.look.dy * 0.0025, -1.3, 1.1);
   }
   input.aim = lookPitch;
-  crosshair.style.display = !renderer.xr.isPresenting && camMode === 'fpv' ? 'block' : 'none';
+  // Vid ett fotograferat konstverk göms instrumenten, så att vyn blir ren som fotot
+  const clean = !renderer.xr.isPresenting && tour?.fov() != null; hud.visible = !clean; if (city) city.minimap.hidden = clean;
+  crosshair.style.display = !renderer.xr.isPresenting && camMode === 'fpv' && !clean ? 'block' : 'none';
 
   // Konstrundan: K startar/avslutar, N/B nästa/förra verk
   if (tour && input.pressed.has('art')) {

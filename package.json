@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "facades": "node scripts/oblique-cam.mjs fetch && node scripts/oblique-cam.mjs solve && node scripts/oblique-refine.mjs && node --max-old-space-size=16000 scripts/facades.mjs",
     "fetch-osm": "node scripts/fetch-osm.mjs"
   },
   "keywords": [],

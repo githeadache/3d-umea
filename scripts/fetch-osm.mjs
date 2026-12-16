@@ -11,6 +11,7 @@ import { artPhotos } from './art-photos.mjs';
 import { buildOrtho } from './ortho.mjs';
 import { roofsFromOrtho, heightsFromLaser } from './lm-buildings.mjs';
 import { roofsFromLaser } from './lm-roofs.mjs';
+import { alignBuildings } from './lm-align.mjs';
 import { buildLmOrtho } from './lm-ortho.mjs';
 import { treesFromLaser } from './lm-trees.mjs';
 
@@ -581,6 +582,8 @@ if (missing.length) console.log('  ej hittade:', missing.join(', '));
   await lmTry('Ortofoto', () => roofsFromOrtho({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   await lmTry('Laserdata', () => heightsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   await lmTry('Takytor', () => roofsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
+  // Rätta husens läge och bredd mot laserpunkterna, och räkna om taken på de rättade husen
+  if (await lmTry('Lägen', () => alignBuildings({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }))) await lmTry('Takytor', () => roofsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   for (const b of out.buildings) { delete b._own; delete b._rs; }
   // Största hallen på Volvo får skylt, högsta huset på NUS helikopterplatta och skylt
   const inArea = (n) => out.buildings.filter((b) => b.ar === n);

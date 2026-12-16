@@ -167,8 +167,8 @@ export function createMinimap(data, bus) {
     visible: true,
     // h = höjd över marken. Åker man buss visas ~1,6 km tvärs över, annars beror skalan på höjden.
     update(dt, pos, yaw, h, riding, linesVisible) {
-      mesh.visible = this.visible;
-      if (!this.visible) return;
+      mesh.visible = this.visible && !this.hidden;
+      if (!mesh.visible) return;
       const want = riding ? 800 : THREE.MathUtils.clamp(250 + h * 1.6, 250, 1600);
       range += (want - range) * Math.min(1, dt * 2);
       timer -= dt;

@@ -189,12 +189,14 @@ export function buildFurniture(flat = []) {
 }
 
 // Häckar: klippta, avrundade lådor längs linjen
-export function buildHedges(lines = []) {
+export function buildHedges(lines = [], avoid = []) {
   const geos = [], c1 = '#2f5a2a', c2 = '#3a6a32';
   for (const L of lines) for (let i = 2; i < L.length; i += 2) {
     const ax = L[i - 2], az = L[i - 1], bx = L[i], bz = L[i + 1], len = Math.hypot(bx - ax, bz - az);
     if (len < 0.3) continue;
-    const x = (ax + bx) / 2, z = (az + bz) / 2, y = Math.min(gy(ax, az), gy(bx, bz));
+    const x = (ax + bx) / 2, z = (az + bz) / 2;
+    if (avoid.some((a) => a.ph && Math.hypot(a.x - x, a.z - z) < 9)) continue; // fri sikt i konstrundan
+    const y = Math.min(gy(ax, az), gy(bx, bz));
     const g = paint(new THREE.BoxGeometry(0.8, 1.3, len + 0.4).translate(0, 0.65, 0), i % 4 ? c1 : c2);
     const t = paint(new THREE.BoxGeometry(0.6, 0.15, len + 0.3).translate(0, 1.36, 0), c2);
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(bx - ax, bz - az)), new THREE.Vector3(1, 1, 1));

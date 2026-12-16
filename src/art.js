@@ -286,7 +286,7 @@ Object.assign(MODELS, {
   // Väsen: bronsrelief, en fjäderlik, spretig gestalt på en husvägg
   Väsen: (g) => {
     const br = M('#5a4532');
-    part(g, new THREE.BoxGeometry(2.6, 3.4, 0.2), M('#cbbfae'), 0, 1.7, 0.2);
+    part(g, new THREE.BoxGeometry(2.6, 3.4, 0.06), M('#cbbfae'), 0, 1.7, -0.12);
     for (let i = 0; i < 11; i++) {
       const a = -1.2 + i * 0.26 + (rnd(i) - 0.5) * 0.3, L = 0.8 + rnd(i + 9) * 1.1;
       part(g, new THREE.CylinderGeometry(0.03, 0.09, L, 6), br, Math.sin(a) * L * 0.4, 1.8 + Math.cos(a) * L * 0.4 * (i % 2 ? 1 : -1), 0.03, 0, 0, -a + (i % 2 ? 0 : Math.PI));
@@ -328,7 +328,7 @@ Object.assign(MODELS, {
   // Laddningsplats för ljushuvuden: svängda betongbänkar med lysande ringar ("glorior") på stänger
   'Laddningsplats för ljushuvuden': (g) => {
     const halo = M('#fff3cf', { emissive: '#ffe9a8' });
-    [[-3, 0, 0.3], [3, 2.5, -0.5], [4.8, 3.6, -0.4]].forEach(([x, z, ry]) => {
+    [[-1.3, 0.8, Math.PI + 0.5], [2.2, -5, Math.PI - 0.3], [4.6, -6.5, Math.PI - 0.3]].forEach(([x, z, ry]) => {
       const b = new THREE.Group(); b.position.set(x, 0, z); b.rotation.y = ry; g.add(b);
       part(b, new THREE.BoxGeometry(1.8, 0.45, 0.7), CONCRETE, 0, 0.3, 0);
       part(b, new THREE.CylinderGeometry(1.2, 1.2, 0.5, 16, 1, true, -0.75, 1.5).scale(1, 1, 0.35), CONCRETE, 0, 0.8, -0.05);
@@ -554,9 +554,67 @@ function marker(a) {
   return g;
 }
 
-export function buildArt(list = []) {
+// Vyn i varje foto, avläst ur bilden och kartan:
+//   b    kompassriktning från verket till fotografen (skuggor, hus och älv i bakgrunden, ev. GPS)
+//   fov  fotots lodräta bildvinkel (ur brännvidden i EXIF)
+//   t, f verkets över- och underkant i bilden (0 = överst, 1 = nederst), u = mitten i sidled
+//   h    horisontens höjd i bilden
+//   d    avstånd i meter när det inte kan räknas ur storleken; r = extra vridning av modellen
+//   wall = sitter på husväggen (b räknas ur väggen); y0, hh = verkets höjd över marken och storlek
+const PHOTO_VIEW = {
+  'Standing man': { b: 20, fov: 57, t: 0.085, f: 0.91, u: 0.48, h: 0.33 },
+  'TIllvarons former': { wall: true, y0: 5.4, hh: 1.3, fov: 53, t: 0.36, f: 0.47, u: 0.5, h: 0.98 },
+  'Fontänskulptur': { b: 215, fov: 27.7, t: 0.08, f: 0.8, u: 0.52, h: 0.74 },
+  'Apollon 350': { b: 110, fov: 63.4, t: 0.19, f: 0.97, u: 0.53, h: 0.3 },
+  'Gustav Rosén': { b: 200, fov: 11.2, t: 0.06, f: 2.15, u: 0.4, h: 0.6 },
+  'Grön eld': { b: 50, fov: 48.9, t: 0.08, f: 0.93, u: 0.5, h: 0.83 },
+  'Lev!': { b: 10, fov: 55, t: 0.22, f: 0.8, u: 0.6, h: 0.48 },
+  'Najad': { b: 265, fov: 15.3, t: 0.29, f: 0.73, u: 0.54, h: 0.4 },
+  'Laddningsplats för ljushuvuden': { b: 140, fov: 53, t: 0.22, f: 0.8, u: 0.5, h: 0.33, d: 5.5 },
+  'Väsen': { wall: true, y0: 0.4, hh: 3, fov: 63.4, t: 0.17, f: 0.92, u: 0.55, h: 0.6 },
+  'Döbelnmonumentet': { b: 90, fov: 37.8, t: 0.42, f: 0.655, u: 0.33, h: 0.64 },
+  'Wilhelm Peterson-Berger': { b: 215, fov: 63, t: 0.115, f: 1.25, u: 0.5, h: 0.62 },
+  '(136199) Eris': { wall: true, off: 1.8, y0: 0.7, hh: 0.85, fov: 40, t: 0.07, f: 0.97, u: 0.5, h: 0.25 }, // står inomhus: visas utanför entrén
+  'Skin 4': { b: 280, fov: 27, t: 0.1, f: 0.73, u: 0.545, h: 0.68 },
+  '2 x 3² Cube': { b: 25, fov: 45, t: 0.38, f: 0.62, u: 0.5, h: 0.27, r: -58 },
+  'Heart of trees': { b: 20, fov: 50, t: 0.42, f: 0.85, u: 0.6, h: 0.55, d: 7.5 },
+  'Delad kontinuitet': { b: 95, fov: 36, t: 0.04, f: 0.97, u: 0.5, h: 0.12 },
+  'Delarna och helheten': { b: 120, fov: 17.3, t: 0.375, f: 0.69, u: 0.5, h: 0.65 },
+  'Norra skenet': { b: 90, fov: 48, t: 0.085, f: 0.93, u: 0.42, h: 0.78 },
+};
+const RAD = Math.PI / 180;
+
+// Närmaste husvägg: punkt på väggen och utåtriktning
+function nearestWall(x, z, buildings) {
+  let best = null;
+  const near = buildings.filter((b) => Math.abs(b.r[0][0] - x) < 200 && Math.abs(b.r[0][1] - z) < 200);
+  const inside = (X, Z) => near.some((b) => { let c = false; for (let i = 0, j = b.r.length - 1; i < b.r.length; j = i++) { const p = b.r[i], q = b.r[j]; if ((p[1] > Z) !== (q[1] > Z) && X < ((q[0] - p[0]) * (Z - p[1])) / (q[1] - p[1]) + p[0]) c = !c; } return c; });
+  for (const b of near) {
+    if (b.b || Math.abs(b.r[0][0] - x) > 200 || Math.abs(b.r[0][1] - z) > 200) continue;
+    let A = 0; b.r.forEach((p, i) => { const q = b.r[(i + 1) % b.r.length]; A += p[0] * q[1] - q[0] * p[1]; });
+    b.r.forEach((p, i) => {
+      const q = b.r[(i + 1) % b.r.length], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz); if (L < 3) return;
+      const s = Math.max(0.05, Math.min(0.95, ((x - p[0]) * dx + (z - p[1]) * dz) / (L * L))), X = p[0] + dx * s, Z = p[1] + dz * s, d = Math.hypot(X - x, Z - z), k = A > 0 ? 1 : -1;
+      const nx = (k * dz) / L, nz = (-k * dx) / L;
+      if ((!best || d < best.d) && ![0.5, 3, 6].some((o) => inside(X + nx * o, Z + nz * o))) best = { d, x: X, z: Z, nx, nz }; // bara väggar med fri plats utanför
+    });
+  }
+  return best && best.d < 45 ? best : null;
+}
+
+export function buildArt(list = [], buildings = []) {
   const group = new THREE.Group();
-  for (const a of list) group.add(marker(a));
+  for (const a of list) {
+    const v = a.ph && PHOTO_VIEW[a.n]; let ang = null;
+    if (v) {
+      a.pv = { ...v };
+      if (v.wall) { const w = nearestWall(a.x, a.z, buildings); if (w) { const o = v.off || 0.2; a.x = w.x + w.nx * o; a.z = w.z + w.nz * o; a.pv.b = Math.atan2(w.nx, -w.nz) / RAD; } else delete a.pv; }
+      if (a.pv) ang = Math.atan2(Math.sin(a.pv.b * RAD), -Math.cos(a.pv.b * RAD)) + (v.r || 0) * RAD; // framsidan mot fotografen
+    }
+    if (a.pv?.y0 > 3) { a.mh = a.pv.y0 + a.pv.hh; a.mr = 1; continue; } // syns på fasadfotot
+    const g = marker(a); if (ang != null) g.rotation.y = ang;
+    group.add(g);
+  }
   return { group, count: list.length };
 }
 
@@ -588,18 +646,24 @@ export class ArtTour {
   // Fotot visas som ett plan framför kameran (syns även i VR) och, på skärm, även
   // som en HTML-bild med fotograf och licens.
   attach(camera) {
-    this.plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false }));
+    this.plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
     this.plane.renderOrder = 999; this.plane.visible = false; this.plane.position.set(0, 0, -1.2);
-    camera.add(this.plane);
+    (camera.parent || camera).add(this.plane); // i riggen: står still när man vrider på huvudet i VR
+  }
+  // Bildvinkel för kameran så att fotot på skärmen täcker exakt det modellen visar (grader), annars null
+  fov() {
+    const v = this.on && this.phase === 'view' && this.view; if (!v?.fov) return null;
+    const a = this.list[this.i], ar = a.ph.ar || 1.33, H = Math.min(innerHeight * 0.78, (innerWidth * 0.86) / ar);
+    return (2 * Math.atan(Math.tan((v.fov * RAD) / 2) / (H / innerHeight))) / RAD;
   }
   _loadPhoto(a) {
     if (!a?.ph || !this.plane) return;
     if (this.photoFor === a) return;
-    this.photoFor = a; const ar = a.ph.ar || 1.33, H = ar > 1 ? 0.95 / ar * 1.0 : 0.95;
-    this.plane.scale.set(H * ar, H, 1);
+    this.photoFor = a;
     this.loader.load(a.ph.u, (tex) => { if (this.photoFor !== a) return; tex.colorSpace = THREE.SRGBColorSpace; const m = this.plane.material; m.map?.dispose(); m.map = tex; m.needsUpdate = true; }, undefined, () => {});
     if (this.photoEl) {
       const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+      this.photoEl.style.setProperty('--ar', a.ph.ar || 1.33);
       this.photoEl.innerHTML = `<img src="${esc(a.ph.u)}" alt="" crossorigin="anonymous"><div>Foto: ${esc(a.ph.by || 'okänd')} · ${esc(a.ph.lic)} · Wikimedia Commons</div>`;
     }
   }
@@ -608,6 +672,10 @@ export class ArtTour {
     const want = this.photoAlpha || 0;
     this.shownAlpha = want;
     const ok = !!(a?.ph && this.plane?.material.map);
+    if (ok && this.xr) {
+      const v = this.view, ar = a.ph.ar || 1.33, D = 3, H = v?.fov ? 2 * D * Math.tan((v.fov * RAD) / 2) : 2.2, e = v?.pitch ?? 0;
+      this.plane.scale.set(H * ar, H, 1); this.plane.position.set(0, Math.sin(e) * D, -Math.cos(e) * D); this.plane.rotation.set(e, 0, 0);
+    }
     if (this.plane) { this.plane.visible = ok && want > 0.01 && !!this.xr; this.plane.material.opacity = want; }
     if (this.photoEl) { this.photoEl.style.opacity = a?.ph && !this.xr ? want : 0; this.photoEl.hidden = !(a?.ph) || want <= 0.01; }
   }
@@ -628,7 +696,28 @@ export class ArtTour {
   // Utsiktspunkt: där fotografen stod om fotot har kameraposition, annars på ett
   // avstånd och en höjd som ger hela verket i bild (som ett vanligt foto), helst
   // från hållet vi kommer ifrån. Punkten och siktlinjen ska vara fria från hus.
+  // Samma kameraläge som i fotot: avståndet ur verkets storlek i bilden, ögonhöjden ur horisonten
+  _photoView(a) {
+    const v = a.pv; if (!v) return null;
+    const T = Math.tan((v.fov * RAD) / 2), ar = a.ph.ar || 1.33, tilt = Math.atan((v.h - 0.5) * 2 * T), el = (y) => tilt + Math.atan((0.5 - y) * 2 * T);
+    const base = gy(a.x, a.z) + (v.y0 || 0), h = v.hh || a.mh || 3, d = v.d || Math.max(1.1, Math.min(90, h / Math.max(0.02, Math.tan(el(v.t)) - Math.tan(el(v.f)))));
+    const ux = Math.sin(v.b * RAD), uz = -Math.cos(v.b * RAD);
+    // Står något i vägen flyttas kameran lite åt sidan eller närmare
+    for (const k of [1, 0.88, 0.76, 0.62, 0.5]) for (const s of [0, 8, -8, 16, -16, 26, -26]) {
+      const c = Math.cos(s * RAD), q = Math.sin(s * RAD), dx = ux * c - uz * q, dz = ux * q + uz * c, r = d * k, x = a.x + dx * r, z = a.z + dz * r;
+      const y = Math.max(gy(x, z) + 0.8, base - d * Math.tan(el(v.f)) * k);
+      let free = !this.grid.hit(x, y, z, 0.4);
+      for (let i = 0.1; i < 0.9 && free; i += 0.1) if (this.grid.hit(x + (a.x - x) * i, y + (base + h * 0.5 - y) * i, z + (a.z - z) * i, 0.1)) free = false;
+      if (!free) continue;
+      const pitch = v.d ? tilt : Math.atan2(base + h - y, r) - Math.atan((0.5 - v.t) * 2 * T); // överkanten på samma höjd som i fotot
+      const yaw = Math.atan2(-(a.x - x), -(a.z - z)) + Math.atan((v.u - 0.5) * 2 * T * ar);
+      return { x, y: y - 0.15, z, ang: Math.atan2(dx, dz), r, pitch, yaw, fov: v.fov };
+    }
+    return null;
+  }
+
   _viewpoint(a, from) {
+    const pv = this._photoView(a); if (pv) return pv;
     const g = gy(a.x, a.z), h = a.mh || 3;
     // som ett foto: verket fyller ungefär två tredjedelar av bildhöjden, ögonhöjd 1,7 m
     let r = Math.min(20, Math.max(3.5, h * 1.15 + 1.5));
@@ -691,12 +780,14 @@ export class ArtTour {
     this._photo(dt);
     // Nosen: mot verket nära, annars i färdriktningen
     let yaw;
-    if (lookAt) yaw = Math.atan2(-(lookAt.x - p.x), -(lookAt.z - p.z));
+    if (lookAt && v.fov && Math.hypot(v.x - p.x, v.z - p.z) < 25) yaw = v.yaw;
+    else if (lookAt) yaw = Math.atan2(-(lookAt.x - p.x), -(lookAt.z - p.z));
     else if (Math.hypot(drone.vel.x, drone.vel.z) > 1) yaw = Math.atan2(-drone.vel.x, -drone.vel.z);
     if (yaw != null) drone.yaw += wrap(yaw - drone.yaw) * Math.min(1, dt * 2.5);
     drone.pitch += (0.05 - drone.pitch) * Math.min(1, dt * 3);
     drone.roll += (0 - drone.roll) * Math.min(1, dt * 3);
     drone.throttle = 0;
+    if (lookAt && v.fov && this.phase === 'view') return v.pitch;
     if (lookAt) { const d = Math.hypot(lookAt.x - p.x, lookAt.z - p.z) || 1; return Math.atan2(gy(lookAt.x, lookAt.z) + (lookAt.mh || 3) * 0.5 - p.y, d); }
     return -0.15;
   }
