@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { digMove } from './dig.js';
 
 // Drönarmodell + flygfysik i "angle mode" med höjdhållning:
 // släppta spakar = drönaren planar ut och svävar, som en DJI-drönare.
@@ -119,7 +120,8 @@ export class Drone {
     this.pos.addScaledVector(this.vel, dt);
 
     let impact = 0;
-    const floor = (grid.ground ? grid.ground(this.pos.x, this.pos.z) : 0) + RADIUS;
+    if (grid.surface && digMove(prev, this.pos, RADIUS, grid.surface)) { impact = this.speed / 8; this.vel.multiplyScalar(-0.2); }
+    const floor = (grid.ground ? grid.ground(this.pos.x, this.pos.z, prev.y) : 0) + RADIUS;
     if (this.pos.y < floor) {
       impact = Math.max(0, -this.vel.y) / 6;
       this.pos.y = floor;

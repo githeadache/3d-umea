@@ -1,11 +1,17 @@
 import * as THREE from 'three';
+import { digFloor, isTunnel, FLOOR } from './dig.js';
 
 // Markhöjd (m över älvens yta) ur datafilens rutnät. Sätts när staden laddas;
 // innan dess är marken platt (0).
 let T = null;
 export function setTerrain(t) { T = t || null; }
 
-export function groundAt(x, z) {
+// Marken inklusive öppna schakt (stationstunneln)
+export function groundAt(x, z) { return digFloor(x, z) ?? surfaceAt(x, z); }
+// Golvet under en punkt: nere i tunneln gäller tunnelgolvet, inte gatan ovanför
+export const groundUnder = (x, z, y) => (isTunnel(x, z) && y < surfaceAt(x, z) - 0.4 ? FLOOR : groundAt(x, z));
+// Markytan som om schakten vore igenfyllda (vägar och markbilder)
+export function surfaceAt(x, z) {
   if (!T) return 0;
   const fx = Math.min(T.nx - 1.001, Math.max(0, (x - T.x0) / T.step));
   const fz = Math.min(T.nz - 1.001, Math.max(0, (z - T.z0) / T.step));

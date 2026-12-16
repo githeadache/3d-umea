@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadCity } from './city.js';
-import { groundAt } from './terrain.js';
+import { groundAt, groundUnder, surfaceAt } from './terrain.js';
+import { isOpen, isTunnel, CEIL } from './dig.js';
 import { Autopilot } from './autopilot.js';
 import { ArtTour } from './art.js';
 import { seasonU, SEASONS } from './season.js';
@@ -10,6 +11,7 @@ import { Menu } from './menu.js';
 let tour = null;
 const autopilot = new Autopilot();
 const gy = (x, z) => Math.max(0, groundAt(x, z));
+const under = (p) => Math.max(0, groundUnder(p.x, p.z, p.y));
 import { Drone, createDroneModel } from './drone.js';
 import { Input } from './input.js';
 import { Course } from './course.js';
@@ -161,7 +163,7 @@ let trafficShown = null;
 seasonU.value = S.season;
 
 // Versionsnummer mot webbläsarens cache (gammal data + ny kod får inte blandas)
-const DATA_VERSION = '?v=41';
+const DATA_VERSION = '?v=42';
 loadCity(renderer, new URL('../data/umea.json', import.meta.url), DATA_VERSION).then((c) => {
   city = c;
   scene.add(c.group);
@@ -246,7 +248,13 @@ function updateCamera(dt) {
       drone.pos.z + Math.cos(chaseYaw.v) * Math.cos(a) * dist,
     );
     rig.position.lerp(target, 1 - Math.exp(-dt * 8));
-    rig.position.y = Math.max(rig.position.y, gy(rig.position.x, rig.position.z) + 0.8);
+    // Nere i stationstunneln: dra in kameran tills den är innanför väggarna och under taket
+    const p = drone.pos, r = rig.position;
+    if ((isTunnel(p.x, p.z) || isOpen(p.x, p.z)) && p.y < surfaceAt(p.x, p.z) - 0.4) {
+      for (let k = 0; k < 8 && r.y < surfaceAt(r.x, r.z) + 0.5 && !isTunnel(r.x, r.z) && !isOpen(r.x, r.z); k++) r.lerp(p, 0.25);
+      if (isTunnel(r.x, r.z) && (isTunnel(p.x, p.z) || r.y < surfaceAt(r.x, r.z))) r.y = Math.min(r.y, CEIL - 0.35);
+      r.y = Math.max(r.y, groundUnder(r.x, r.z, p.y) + 0.5);
+    } else r.y = Math.max(r.y, gy(r.x, r.z) + 0.8);
     rig.rotation.set(0, chaseYaw.v, 0);
     model.visible = true;
     if (!inVR) camera.rotation.set(-a + 0.1, 0, 0);
@@ -285,7 +293,7 @@ function placeMinimap(dt) {
   }
   const ride = city.bus?.riding;
   const p = ride ? ride.pos : drone.pos;
-  mm.update(dt, p, rig.rotation.y, drone.pos.y - gy(drone.pos.x, drone.pos.z), ride, city.bus?.linesVisible);
+  mm.update(dt, p, rig.rotation.y, drone.pos.y - under(drone.pos), ride, city.bus?.linesVisible);
 }
 
 // Export av 3D-kartan (glTF)
@@ -380,7 +388,7 @@ const modeText = () => {
 };
 // Instrumenten på skärmen (i VR ritas de på en panel i riggen, drawHud)
 function drawPageHud() {
-  const h = Math.round(drone.pos.y - gy(drone.pos.x, drone.pos.z)), fps = S.fps && quality.fps ? ` · ${Math.round(quality.fps)} b/s` : '';
+  const h = Math.round(drone.pos.y - under(drone.pos)), fps = S.fps && quality.fps ? ` · ${Math.round(quality.fps)} b/s` : '';
   menu.drawHud(`${h} m · ${Math.round(drone.speed * 3.6)} km/h · ${compass()}${fps}`, modeText());
   const c = document.body.classList, step = !!(tour?.on || city?.bus?.riding);
   c.toggle('steps', step); c.toggle('guided', step || !!autopilot.force);
@@ -397,7 +405,7 @@ function drawHud() {
   g.textBaseline = 'middle';
   const kmh = Math.round(drone.speed * 3.6);
   g.fillText(`${kmh} km/h`, 26, 58);
-  g.fillText(`${Math.round(drone.pos.y - gy(drone.pos.x, drone.pos.z))} m`, 280, 58);
+  g.fillText(`${Math.round(drone.pos.y - under(drone.pos))} m`, 280, 58);
   g.font = '500 26px system-ui, sans-serif';
   g.fillStyle = input.state.sport ? '#ffb347' : '#9fc4dd';
   g.fillText(input.state.sport ? 'SPORT' : 'NORMAL', 26, 118);

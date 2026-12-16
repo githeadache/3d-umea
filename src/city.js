@@ -11,7 +11,9 @@ import { buildLamps, buildCars, buildCabs, buildMills, buildPortals, buildFurnit
 import { buildBoats } from './boats.js';
 import { buildArt } from './art.js';
 import { groundMaterial, orthoMaterial, orthoTiles } from './ground.js';
-import { setTerrain, groundAt, terrainGeometry, terrainPatch, hasTerrain, groundUv } from './terrain.js';
+import { setTerrain, groundUnder, surfaceAt, terrainGeometry, terrainPatch, hasTerrain, groundUv } from './terrain.js';
+import { setDig } from './dig.js';
+import { buildStation, cutHole, touchesDig } from './station.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
 // varandra. Djupbufferten kan inte skilja dem på avstånd (z-fighting = flimmer),
@@ -29,7 +31,7 @@ function flatMat(mat, order, mesh) {
   mesh.userData.noCast = true; // ligger på marken
   return mesh;
 }
-const gy = (x, z) => Math.max(0, groundAt(x, z));
+const gy = (x, z) => Math.max(0, surfaceAt(x, z));
 // Tät ut en linje så att den kan följa terrängen
 function densify(pts, step) {
   const out = [pts[0]];
@@ -352,7 +354,7 @@ function buildLines(data) {
   const drape = (lift) => (t, p) => gy(p[0], p[1]) + lift;
   for (const r of roads) {
     const c = r.k === 'pedestrian' ? stone : r.w >= 8 ? asphalt : r.w >= 4 ? minor : path;
-    if (r.b) continue; // broar: se nedan
+    if (r.b || r.hid) continue; // broar: se nedan; hid: syns redan i rampernas markbild (stationstunneln)
     {
       const pts = densify(r.p, 10);
       pushRibbon(ground, pts, r.w, drape(r.w <= 3 ? Y.path : Y.road), c);
@@ -471,17 +473,18 @@ export async function loadCity(renderer, url, version = '') {
   const b = data.bounds;
   const mkGround = (side) => (photo ? orthoMaterial(groundTex, renderer, { side }) : groundMaterial(groundTex, data, renderer, side));
   let sharp = null;
-  setTerrain(data.terrain);
+  setTerrain(data.terrain); setDig(data.dig);
   if (hasTerrain()) {
     // Stadsmark i datans område, omgiven av en sluttande kant ut mot horisonten
     const t = terrainGeometry();
     const groundMat = groundTex ? mkGround(THREE.FrontSide) : new THREE.MeshLambertMaterial({ color: '#8a8b7d' });
     const terrain = new THREE.Mesh(t, groundMat);
+    if (data.dig) cutHole(groundMat);
     terrain.renderOrder = LAYER.ground; terrain.userData.keep = true; terrain.userData.noCast = true; terrain.userData.flat = photo;
     group.add(terrain);
     group.add(apron(data.terrain, groundTex, groundTex && mkGround(THREE.DoubleSide)));
     if (photo) {
-      sharp = orthoTiles(data.ortho2, new URL('ortho/', url), version, renderer, terrainPatch, (m) => { snowAll(m); return flatMat(m.material, LAYER.ground + 0.5, m); });
+      sharp = orthoTiles(data.ortho2, new URL('ortho/', url), version, renderer, terrainPatch, (m) => { if (data.dig && touchesDig(m)) cutHole(m.material); snowAll(m); return flatMat(m.material, LAYER.ground + 0.5, m); });
       group.add(sharp.group);
     }
   } else {
@@ -620,6 +623,16 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
     }
     group.remove(m); g0.dispose(); if (g !== g0) g.dispose();
   }
+  // Stationstunneln: hål i marklagren och modellen i schaktet
+  if (data.dig) {
+    const cut = new Map();
+    group.traverse((m) => {
+      if (!m.isMesh || m.isInstancedMesh || m.renderOrder > LAYER.marking || m.renderOrder <= LAYER.ground || !touchesDig(m)) return;
+      if (!cut.has(m.material)) { const c = m.material.clone(); c.onBeforeCompile = m.material.onBeforeCompile; c.customProgramCacheKey = m.material.customProgramCacheKey; cut.set(m.material, cutHole(c)); }
+      m.material = cut.get(m.material);
+    });
+    group.add(buildStation(data, url, version, renderer));
+  }
   const nearTrees = buildNearTrees(data.trees || []);
   nearTrees.group.userData.noExport = true; // närbilds-träden finns redan som vanliga träd
   group.add(nearTrees.group);
@@ -663,7 +676,7 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
   const minimap = createMinimap(data, bus);
 
   return {
-    group, grid: Object.assign(new BuildingGrid(colliders), { ground: gy }), bounds: b, update, setTraffic, setView, tiles: tiles.size, art: data.art || [],
+    group, grid: Object.assign(new BuildingGrid(colliders), { ground: (x, z, y) => Math.max(0, groundUnder(x, z, y ?? 1e9)), surface: gy }), bounds: b, update, setTraffic, setView, tiles: tiles.size, art: data.art || [],
     nearTrees, bus, traffic, minimap, meta: { origin: data.origin, bounds: data.bounds, terrain: { level: data.terrain?.level } }, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
   };
 }

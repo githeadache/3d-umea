@@ -275,14 +275,8 @@ Object.assign(MODELS, {
     part(bird, new THREE.BoxGeometry(0.4, 0.05, 0.3), pat, -0.35, 0.2, 0, 0, 0, 0.6);
     return 6;
   },
-  // Lev!: lång, svängd vägg av grönskimrande glas längs uppfarten mot Järnvägstorget
-  'Lev!': (g) => {
-    const glass = M('#8fc7b3', { transparent: true, opacity: 0.72, emissive: '#183a30', side: THREE.DoubleSide });
-    const geo = new THREE.CylinderGeometry(22, 22, 3.6, 40, 1, true, -0.7, 1.4);
-    part(g, geo, glass, 0, 1.8, -22);
-    part(g, new THREE.CylinderGeometry(22.1, 22.1, 0.3, 40, 1, true, -0.7, 1.4), M('#5a5f63', { side: THREE.DoubleSide }), 0, 0.15, -22);
-    return 3.6;
-  },
+  // Lev!: glasväggen ritas med stationstunneln (station.js)
+  'Lev!': (g) => { part(g, new THREE.BoxGeometry(0.25, 0.5, 0.1), GRANITE, 0, 0.25, 0); return 3.6; },
   // Väsen: bronsrelief, en fjäderlik, spretig gestalt på en husvägg
   Väsen: (g) => {
     const br = M('#5a4532');
@@ -568,7 +562,7 @@ const PHOTO_VIEW = {
   'Apollon 350': { b: 110, fov: 63.4, t: 0.19, f: 0.97, u: 0.53, h: 0.3 },
   'Gustav Rosén': { b: 200, fov: 11.2, t: 0.06, f: 2.15, u: 0.4, h: 0.6 },
   'Grön eld': { b: 50, fov: 48.9, t: 0.08, f: 0.93, u: 0.5, h: 0.83 },
-  'Lev!': { b: 10, fov: 55, t: 0.22, f: 0.8, u: 0.6, h: 0.48 },
+  'Lev!': { b: 29, d: 15.4, hh: 3.5, fov: 55, t: 0.3, f: 0.58, u: 0.75, h: 0.48 },
   'Najad': { b: 265, fov: 15.3, t: 0.29, f: 0.73, u: 0.54, h: 0.4 },
   'Laddningsplats för ljushuvuden': { b: 140, fov: 53, t: 0.22, f: 0.8, u: 0.5, h: 0.33, d: 5.5 },
   'Väsen': { wall: true, y0: 0.4, hh: 3, fov: 63.4, t: 0.17, f: 0.92, u: 0.55, h: 0.6 },

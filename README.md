@@ -164,6 +164,10 @@ skuggor och tak. `npm run facades` (kräver `npm run fetch-osm` först) mäter i
 entréer mot närmaste väg, balkonger på motsatt sida av flerbostadshus, inget tätt mot ett grannhus. Läget är en gissning,
 inte uppmätt. `src/details.js` ritar dem som instanser efter fönsterfacken och bara inom ca 500 m.
 
+**Stationstunneln.** `station-tunnel.mjs` läser golv, ramper och trappor för Sara Lidmans tunnel vid Umeå C ur markhöjdmodellen
+och lägger dem i `data.dig`. `src/dig.js` har konturerna och kollisionen under jord, `src/station.js` skär hål i marken och
+ritar tunnelrummet och glasväggen *Lev!* (mönstret är en fri tolkning). Skriptet körs sist i `npm run fetch-osm`.
+
 **Träd ur laserdata.** `scripts/lm-trees.mjs` hittar trädtoppar i krontaket (2026) och ger ca 90 000 träd rätt plats
 och höjd; barr eller löv gissas ur färgen i ortofotot. I skog ritas ungefär 40 % av träden.
 
