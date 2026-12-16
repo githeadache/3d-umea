@@ -12,8 +12,9 @@ import { pip, bboxOf, keyOf, edgeDist } from './lm-buildings.mjs';
 import { nearPoints } from './lm-points.mjs';
 import { latLonToLocal } from '../src/geo.js';
 
-// Grannområdena läses för kvarter på gränsen; bara hus inom FOCUS byts
-export const AREAS = ['Centrum_RH2000', 'Öst_på_stan_RH2000', 'Väst_på_stan_RH2000', 'Haga_RH2000'], FOCUS = ['Centrum_RH2000'];
+// Alla områden i stan (Holmsund/Obbola ligger utanför kartan). CENTER: här byts även hus där modellen bara är lika bra
+export const AREAS = [...['Centrum', 'Öst_på_stan', 'Väst_på_stan', 'Haga', 'Berghem', 'Gammlia', 'Grisbacka', 'I20_övningsområde', 'Klockarbäcken', 'Lilljans_området', 'Nydalahöjden', 'Olofsdal', 'Regementet', 'Sjukhusområdet', 'Sofiehem', 'Universitetsområdet', 'Väst_Teg', 'Västerslätt_bostadsområde', 'Ålidhem', 'Ön_norra', 'Ön_södra', 'Öst_Teg_bostadsområde', 'Öst_Teg_industriområde', 'Övriga_Alvik'].map((n) => n + '_RH2000'),
+  'Böle_vypunkter', 'Carlshem_vypunkter', 'Grubbe_vypunkter', 'Röbäck_bostadsområde_vypunkter'], CENTER = ['Centrum_RH2000'];
 const URL0 = 'https://opendata-images.umea.se/Stadsmodell/';
 const CACHE = new URL('./.cache/kommun/', import.meta.url);
 
@@ -241,7 +242,7 @@ function blocks(b, R, P, pts, g, taken, spill) {
     if (n.length < 2) return v; const like = n.filter((o) => Math.abs(o - v) < 0.8).length; return like < n.length * 0.36 ? n[n.length >> 1] : v;
   });
   const out = [];
-  for (let guard = 0, loose = false; guard < 400; guard++) {
+  for (let guard = 0, loose = false; guard < 1200; guard++) {
     let best = null;
     for (let k = 0; k < todo.length; k++) {
       if (todo[k] !== 1) continue; const i = k % nx, j = (k / nx) | 0, ref = h[k], ok = (m) => (todo[m] === 1 || !inn[m]) && (!inn[m] || (ref ? h[m] && Math.abs(h[m] - ref) < (loose ? 2.5 : 0.7) : !h[m]));
@@ -251,23 +252,29 @@ function blocks(b, R, P, pts, g, taken, spill) {
     for (let y = best.j; y < best.j + best.d; y++) for (let x = best.i; x < best.i + best.w; x++) { const k = y * nx + x; if (todo[k] === 1) v.push(h[k]); todo[k] = 2; }
     v.sort((m, n) => m - n);
     const u0 = q.x0 + best.i * S, v0 = q.z0 + best.j * S, c = ccw([X(u0, v0), X(u0 + best.w * S, v0), X(u0 + best.w * S, v0 + best.d * S), X(u0, v0 + best.d * S)]);
-    out.push({ c, Q: [[0, 0, Math.max(0.1, v[v.length >> 1])]], b: bboxOf(c), yard: !v[v.length >> 1] });
+    out.push({ c, Q: [[0, 0, Math.max(0.1, v[v.length >> 1])]], b: bboxOf(c), yard: !v[v.length >> 1], d: Math.min(best.w, best.d) * S, m: X(u0 + (best.w * S) / 2, v0 + (best.d * S) / 2), hw: [(best.w * S) / 2, (best.d * S) / 2] });
+  }
+  // Smala pelare högt över allt runt omkring är träd som hänger in över taket: sänks till grannarnas höjd
+  const all = [...P.map((p) => ({ c: p.c, b: p.b, Q: p.Q })), ...out];
+  for (let it = 0; it < 2; it++) for (const o of out) {
+    if (o.d > 4.6) continue; const h = o.Q[0][2], n = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([i, j]) => { const u = i * (o.hw[0] + 0.8), v = j * (o.hw[1] + 0.8), q = X(u, v); return topAt(all, o.m[0] + q[0], o.m[1] + q[1]); }).map((v) => (v === -Infinity ? 0 : v));
+    if (n.filter((v) => v < h - 3.5).length >= 3 && o.hw[0] * o.hw[1] * 4 < 45) { const l = n.sort((a, b) => a - b); o.Q = [[0, 0, Math.max(0.1, l[2] < h - 3.5 ? l[2] : l[1])]]; }
   }
   return out;
 }
 
-export async function roofsFromKommun({ ORIGIN, LIM, buildings, cacheDir, areas = AREAS, focus = FOCUS, verbose }) {
+export async function roofsFromKommun({ ORIGIN, LIM, buildings, cacheDir, areas = AREAS, center = CENTER, verbose }) {
   const rec = await nearPoints({ ORIGIN, LIM, buildings, cacheDir }); if (!rec) return 0;
   const F = [], Wl = []; for (const a of areas) { const q = await loadArea(a); F.push(...roofFaces(q, ORIGIN)); Wl.push(...wallSegs(q, ORIGIN)); }
-  // Området som byts: där 99 % av FOCUS-ytorna ligger (enstaka ytor är felplacerade i ritningen)
-  const box = {}; { const X = [], Z = []; for (const a of focus) for (const f of roofFaces(await loadArea(a), ORIGIN)) { X.push(f.c[0][0]); Z.push(f.c[0][1]); } for (const [k, v] of [['x', X], ['z', Z]]) { v.sort((p, q) => p - q); box[k + '0'] = v[(v.length * 0.005) | 0] - 10; box[k + '1'] = v[(v.length * 0.995) | 0] + 10; } }
+  // Centrum: där 99 % av CENTER-ytorna ligger (enstaka ytor är felplacerade i ritningen)
+  const box = {}; { const X = [], Z = []; for (const a of center) for (const f of roofFaces(await loadArea(a), ORIGIN)) { X.push(f.c[0][0]); Z.push(f.c[0][1]); } for (const [k, v] of [['x', X], ['z', Z]]) { v.sort((p, q) => p - q); box[k + '0'] = v[(v.length * 0.005) | 0] - 10; box[k + '1'] = v[(v.length * 0.995) | 0] + 10; } }
   const C = 20, grid = new Map();
   for (const f of F) { f.b = bboxOf(f.c); for (let i = Math.floor(f.b.x0 / C); i <= Math.floor(f.b.x1 / C); i++) for (let j = Math.floor(f.b.z0 / C); j <= Math.floor(f.b.z1 / C); j++) { const k = i + ',' + j; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(f); } }
   const st = { snap: 0, ring: 0, tryR: 0, n: 0, less: 0, parts: 0, o: [], e: [] }, rows = [];
   buildings.forEach((b, bi) => {
     if (b.b > 0 || b.r.length < 3 || /\(torn\)/.test(b.n || '')) return;
     const bb = bboxOf(b.r), near = new Set(); for (let i = Math.floor(bb.x0 / C); i <= Math.floor(bb.x1 / C); i++) for (let j = Math.floor(bb.z0 / C); j <= Math.floor(bb.z1 / C); j++) for (const f of grid.get(i + ',' + j) || []) near.add(f);
-    const cx = (bb.x0 + bb.x1) / 2, cz = (bb.z0 + bb.z1) / 2; if (cx < box.x0 || cx > box.x1 || cz < box.z0 || cz > box.z1) return;
+    const cx = (bb.x0 + bb.x1) / 2, cz = (bb.z0 + bb.z1) / 2; const central = cx > box.x0 && cx < box.x1 && cz > box.z0 && cz < box.z1;
     const R = ccw(b.r), A = area2(R);
     const rec1 = rec.get(keyOf(b)); if (!rec1) return;
     // Ytor som hör till huset: inte grannens takfot som sticker in någon decimeter
@@ -303,7 +310,7 @@ export async function roofsFromKommun({ ORIGIN, LIM, buildings, cacheDir, areas 
     const rest = []; for (const o of old) { let L = [o.c]; for (const p of P) { if (p.b.x0 > o.b.x1 || p.b.x1 < o.b.x0 || p.b.z0 > o.b.z1 || p.b.z1 < o.b.z0) continue; L = L.flatMap((q) => subtract(q, p.c)); } for (const q of L) { const i = intersect(R, q); if (i && (2 * Math.abs(area2(i))) / perim(i) > 0.5 && Math.abs(area2(i)) > 2) rest.push({ c: q, Q: o.Q, b: bboxOf(q) }); } }
     if (!old.length) rest.push(...blocks(b, R, P, full, g, taken, spill));
     const all = [...P, ...rest]; if (!all.length) return; const [e2, c2] = errOf(all, 0); row.e = e2; row.rest = rest.length; row.np = P.length; row.c2 = c2;
-    if (e2 > eOld + 0.03 || c2 < 0.8) { st.less++; return; }
+    if (e2 > eOld + (central || !old.length ? 0.03 : -0.02) || c2 < 0.8) { st.less++; return; }
     // Konturen ur modellens ytterväggar när den i stort är samma hus (OSM-konturen är ofta förenklad)
     if (best.c > 0.8 && !sub.length && !(b.ho || []).length) {
       const W = Wl.filter((w) => { if (w.z0 > g + 3) return false; const m = [(w.a[0] + w.b[0]) / 2 + best.dx, (w.a[1] + w.b[1]) / 2 + best.dz]; return m[0] > bb.x0 - 5 && m[0] < bb.x1 + 5 && m[1] > bb.z0 - 5 && m[1] < bb.z1 + 5 && (pip(m[0], m[1], b.r) || edgeDist(m[0], m[1], b.r) < 4.5); }).map((w) => ({ a: [w.a[0] + best.dx, w.a[1] + best.dz], b: [w.b[0] + best.dx, w.b[1] + best.dz] }));

@@ -586,7 +586,7 @@ if (missing.length) console.log('  ej hittade:', missing.join(', '));
   await lmTry('Takytor', () => roofsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   // Rätta husens läge och bredd mot laserpunkterna, och räkna om taken på de rättade husen
   if (await lmTry('Lägen', () => alignBuildings({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }))) await lmTry('Takytor', () => roofsFromLaser({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
-  // Umeå kommuns 3D-modell (centrum): riktiga huskroppar, torn och takvinklar där den stämmer med laserdatan
+  // Umeå kommuns 3D-modell : riktiga huskroppar, torn och takvinklar där den stämmer med laserdatan
   await lmTry('Kommunens 3D-modell', () => roofsFromKommun({ ORIGIN, LIM, buildings: out.buildings, cacheDir: lmCache }));
   for (const b of out.buildings) { delete b._own; delete b._rs; }
   // Största hallen på Volvo får skylt, högsta huset på NUS helikopterplatta och skylt

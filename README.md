@@ -143,8 +143,8 @@ varje del. Medianfelet mot punkterna är ca 0,04 m per hus, mot 0,45 m med de en
 [3D-stadsmodell](https://opendata.umea.se/explore/dataset/3d-stadsmodell/) (CC0, DWG, ritad efter bygghandlingar t.o.m. 2019).
 Varje takyta blir en del i samma format som lasertaken (`b.rp`, huset märks `b.km`). Modellen används bara där den stämmer
 minst ungefär lika bra med laserpunkterna; delar som rivits eller byggts om sorteras bort. Det modellen inte täcker
-behåller lasertaket, eller delas upp i plana block ur laserpunkterna. Hittills är centrum bytt (`FOCUS` i skriptet styr
-området). Körs skriptet fristående ska `lm-roofs.mjs` köras före och `facades.mjs` efter.
+behåller lasertaket, eller delas upp i plana block ur laserpunkterna. Hela stan är genomgången: 1 276 hus bytta.
+Utanför centrum byts ett hus bara när felet minskar, så villor med bra lasertak lämnas orörda. Körs skriptet fristående ska `lm-roofs.mjs` köras före och `facades.mjs` efter.
 
 **Marken ur ortofoto.** `scripts/lm-ortho.mjs` gör 16 × 12 rutor à 2048 px (≈ 0,21 m/pixel, `data/ortho/`, ca 47 MB)
 som laddas runt kameran, och en grundbild för resten. Solen i scenen står som i fotot, så skuggorna stämmer.
