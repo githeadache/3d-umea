@@ -8,12 +8,20 @@ const UA = { 'User-Agent': 'umea-drone-vr/1.0 (open-source WebXR city model)' };
 const strip = (h) => String(h || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
 
 async function json(url) {
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 6; k++) {
     try { const r = await fetch(url, { headers: UA }); if (r.ok) return await r.json(); } catch {}
-    await new Promise((s) => setTimeout(s, 1500));
+    await new Promise((s) => setTimeout(s, 1500 * (k + 1)));
   }
   return null;
 }
+
+// Fria foton av verken som saknar länk i OSM (Category:Sculptures in Umeå)
+const WC = {
+  Listen: 'Listen monument Umeå.jpg', 'Gustav II Adolf': 'Gustav II Adolf-byst-2015-07-08.jpg', Hoppare: 'Hoppare-Umeå-2015-10-04.jpg', Tellus: 'Tellus-Umeå-2015-07-08.jpg', Julia: 'Julia by Jaume Plensa.jpg',
+  'Gestalt i storm': 'Gestalt i storm-2015-07-06.jpg', Jägmästaren: 'Jägmästaren-Umeå-2015-05-28.jpg', Eoner: 'Eoner-Umeå-2015-05-28.jpg', '3D π': '3D pi-Umeå-2015-05-28.jpg', Snökontinenter: 'Snökontinenter-2015-06-17.JPG',
+  Odelman: 'Odelman-Umeå-2015-05-28.jpg', Arrow: 'Arrow-NUS-2015-07-17.jpg', Solglädje: 'Solglädje-2015-06-17.JPG', Door: 'Door-2015-08-19.jpg', 'Utbrytande plan': 'Utbrytande plan-2015-04-25.jpg',
+  'Taket i mitt rum är stjärnorna': 'MarielRosendahl TaketIMittRum.jpg', 'Rhysome II': 'Rhysome II-2015-07-22.JPG',
+};
 
 export async function artPhotos(list, { cacheDir, proj }) {
   await mkdir(cacheDir, { recursive: true });
@@ -22,9 +30,10 @@ export async function artPhotos(list, { cacheDir, proj }) {
   try { cache = JSON.parse(await readFile(cf, 'utf8')); } catch {}
   let n = 0;
   for (const a of list) {
+    if (!a._wc && !a._wd && !a.ph && WC[a.n]) a._wc = 'File:' + WC[a.n];
     const key = a._wc || a._wd;
     if (!key) continue;
-    if (!(key in cache)) {
+    if (!cache[key] && !(key in cache && !a._wc)) {
       let file = a._wc ? a._wc.replace(/^File:/, '') : null;
       if (!file && a._wd) {
         const d = await json(`https://www.wikidata.org/wiki/Special:EntityData/${a._wd}.json`);
@@ -41,8 +50,8 @@ export async function artPhotos(list, { cacheDir, proj }) {
             lat: m.GPSLatitude ? +m.GPSLatitude.value : null, lon: m.GPSLongitude ? +m.GPSLongitude.value : null };
         }
       }
-      cache[key] = info;
-      await new Promise((s) => setTimeout(s, 300));
+      if (info || !a._wc) cache[key] = info; // misslyckad hämtning provas igen nästa gång
+      await new Promise((s) => setTimeout(s, 1200));
     }
     const info = cache[key];
     // Bara fritt licensierade bilder (CC / public domain)
@@ -60,4 +69,11 @@ export async function artPhotos(list, { cacheDir, proj }) {
   await writeFile(cf, JSON.stringify(cache, null, 1));
   for (const a of list) { delete a._wc; delete a._wd; }
   return n;
+}
+
+// node scripts/art-photos.mjs: fyller på foton i en färdig data/umea.json utan att hämta om staden
+if (process.argv[1]?.endsWith('art-photos.mjs')) {
+  const FD = new URL('../data/umea.json', import.meta.url), data = JSON.parse(await readFile(FD, 'utf8')), o = data.origin, kz = 111320, kx = kz * Math.cos((o.lat * Math.PI) / 180);
+  const n = await artPhotos(data.art, { cacheDir: new URL('./.cache/', import.meta.url), proj: (p) => [(p.lon - o.lon) * kx, -(p.lat - o.lat) * kz] });
+  await writeFile(FD, JSON.stringify(data)); console.log('Nya foton:', n);
 }

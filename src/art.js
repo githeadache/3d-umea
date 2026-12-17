@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { groundAt } from './terrain.js';
+import { SCULPT, ONWALL, bake } from './art-models.js';
 
 // Offentlig konst i Umeå (OSM: tourism=artwork, historic=memorial/monument).
 // Kända verk har förenklade modeller (MODELS), övriga en markör efter typ och material – inte
@@ -16,354 +17,12 @@ const colorFor = (m) => (MATERIAL_COLOR.find(([re]) => re.test(m || '')) || [0, 
 
 // ---- Förenklade modeller av kända verk (efter beskrivningar; mått där de är kända) ----
 const M = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
-const STEEL = M('#d9dee3'), BRONZE = M('#6b4a2e'), GRANITE = M('#8d8a84'), CONCRETE = M('#b3afa6'), WOOD = M('#a07a4f'), ROCK = M('#7f7b74');
+const GRANITE = M('#8d8a84');
 function part(g, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
   const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m;
 }
-// Mänsklig figur, höjd h (enkla volymer), färger: [byxor, tröja, hud]
-function figure(g, h, cols, x = 0, z = 0, ry = 0, sit = false) {
-  const f = new THREE.Group(); f.position.set(x, 0, z); f.rotation.y = ry; g.add(f);
-  const k = h / 1.8, [legs, body, skin] = cols.map((c) => (c instanceof THREE.Material ? c : M(c)));
-  if (sit) {
-    part(f, new THREE.BoxGeometry(0.36 * k, 0.16 * k, 0.5 * k), legs, 0, 0.45 * k, 0.15 * k);
-    part(f, new THREE.BoxGeometry(0.34 * k, 0.45 * k, 0.14 * k), legs, 0, 0.22 * k, 0.38 * k);
-    part(f, new THREE.BoxGeometry(0.42 * k, 0.6 * k, 0.24 * k), body, 0, 0.85 * k, -0.05 * k);
-    part(f, new THREE.SphereGeometry(0.12 * k, 10, 8), skin, 0, 1.28 * k, -0.02 * k);
-  } else {
-    part(f, new THREE.BoxGeometry(0.15 * k, 0.85 * k, 0.18 * k), legs, -0.1 * k, 0.43 * k, 0);
-    part(f, new THREE.BoxGeometry(0.15 * k, 0.85 * k, 0.18 * k), legs, 0.1 * k, 0.43 * k, 0);
-    part(f, new THREE.BoxGeometry(0.44 * k, 0.62 * k, 0.24 * k), body, 0, 1.16 * k, 0);
-    part(f, new THREE.BoxGeometry(0.1 * k, 0.6 * k, 0.12 * k), body, -0.28 * k, 1.15 * k, 0);
-    part(f, new THREE.BoxGeometry(0.1 * k, 0.6 * k, 0.12 * k), body, 0.28 * k, 1.15 * k, 0);
-    part(f, new THREE.SphereGeometry(0.12 * k, 10, 8), skin, 0, 1.62 * k, 0);
-  }
-  return f;
-}
-const pedestal = (g, w, h, mat = GRANITE) => part(g, new THREE.BoxGeometry(w, h, w), mat, 0, h / 2, 0);
-
-const MODELS = {
-  // Sean Henry: målad bronsman i naturlig storlek på sockel (Rådhustorget)
-  'Standing man': (g) => { pedestal(g, 0.9, 0.5); figure(g, 2.0, ['#3a3d44', '#c9d4dc', '#d6a98a']).position.y = 0.5; },
-  // Camilla Akraka: röd puma (polyesterkomposit, gyllene gap) på burliknande stålställning ~3 m, totalt 4,3 m
-  Listen: (g) => {
-    for (const [x, z] of [[-0.9, -1.2], [0.9, -1.2], [-0.9, 1.2], [0.9, 1.2]]) part(g, new THREE.BoxGeometry(0.1, 3, 0.1), STEEL, x, 1.5, z);
-    for (const y of [1, 2, 3]) { part(g, new THREE.BoxGeometry(1.9, 0.08, 0.08), STEEL, 0, y, -1.2); part(g, new THREE.BoxGeometry(1.9, 0.08, 0.08), STEEL, 0, y, 1.2); part(g, new THREE.BoxGeometry(0.08, 0.08, 2.5), STEEL, -0.9, y, 0); part(g, new THREE.BoxGeometry(0.08, 0.08, 2.5), STEEL, 0.9, y, 0); }
-    const red = M('#b0141c'), gold = M('#d4a62a');
-    const cat = new THREE.Group(); cat.position.y = 3.05; g.add(cat);
-    part(cat, new THREE.SphereGeometry(0.5, 12, 8).scale(1, 0.75, 1.9), red, 0, 0.45, 0.1, 0.25);
-    part(cat, new THREE.SphereGeometry(0.34, 12, 8), red, 0, 0.95, -0.85);
-    part(cat, new THREE.ConeGeometry(0.2, 0.35, 8).rotateX(-Math.PI / 2), gold, 0, 0.88, -1.15); // gapet
-    for (const [x, z] of [[-0.25, -0.6], [0.25, -0.6], [-0.25, 0.7], [0.25, 0.7]]) part(cat, new THREE.CylinderGeometry(0.09, 0.07, 0.5, 6), red, x, 0.2, z);
-    part(cat, new THREE.CylinderGeometry(0.05, 0.03, 1.1, 6), red, 0, 0.55, 1.4, 0.9);
-  },
-  // Vicke Lindstrand: 9 m hög glasskulptur av gröna "lågor" (Järnvägstorget)
-  'Grön eld': (g) => {
-    const glass = M('#3fae78', { transparent: true, opacity: 0.78, emissive: '#0d3b24' });
-    part(g, new THREE.CylinderGeometry(1.6, 1.8, 0.4, 12), CONCRETE, 0, 0.2, 0);
-    [[0, 9, 0, 0.9], [0.8, 6.5, 0.3, 0.7], [-0.7, 7, -0.4, 0.75], [0.3, 5, -0.9, 0.6], [-0.4, 5.5, 0.9, 0.6]].forEach(([x, h, z, r], i) =>
-      part(g, new THREE.ConeGeometry(r, h - 0.4, 5), glass, x, 0.4 + (h - 0.4) / 2, z, 0, i, (i % 2 ? 0.06 : -0.05)));
-  },
-  // Mehmet Ali Uysal: 9 m hög klädnypa i trä som nyper i gräsmattan (Öbackaparken)
-  'Skin 4': (g) => {
-    const tilt = 0.12;
-    part(g, new THREE.BoxGeometry(0.9, 9, 0.5), WOOD, -0.32, 4.2, 0, 0, 0, tilt);
-    part(g, new THREE.BoxGeometry(0.9, 9, 0.5), WOOD, 0.32, 4.2, 0, 0, 0, -tilt);
-    part(g, new THREE.TorusGeometry(0.45, 0.09, 6, 16), STEEL, 0, 4.8, 0, 0, Math.PI / 2, 0); // fjädern
-  },
-  // Ernst Nordin: polerade fyrkantsrör i rostfritt stål, diagonal komposition med fyra ben (norrsken)
-  'Norra skenet': (g) => {
-    for (let i = 0; i < 14; i++) {
-      const L = 5 + ((i * 37) % 9) * 0.55, x = (i - 7) * 0.42;
-      part(g, new THREE.BoxGeometry(0.22, L, 0.22), M('#e6eaee', { emissive: '#30363c' }), x, L * 0.42, (i % 3) * 0.3 - 0.3, 0, 0, -0.55 + (i % 4) * 0.04);
-    }
-    for (const [x, z] of [[-2.6, -0.8], [-2.2, 0.8], [2.2, -0.8], [2.6, 0.8]]) part(g, new THREE.BoxGeometry(0.2, 1.6, 0.2), STEEL, x, 0.8, z);
-  },
-  // Jaume Plensa: tre människofigurer av bokstäver i brons, kring träd (Umedalen/Öbacka)
-  'Heart of trees': (g) => {
-    const lattice = M('#4a3a2a', { wireframe: true });
-    for (let k = 0; k < 3; k++) {
-      const a = (k / 3) * Math.PI * 2, x = Math.sin(a) * 3.2, z = Math.cos(a) * 3.2;
-      part(g, new THREE.CylinderGeometry(0.18, 0.25, 6, 6), M('#5b4331'), x, 3, z);
-      part(g, new THREE.IcosahedronGeometry(1.6, 0), M('#4f8a45'), x, 6.2, z);
-      const f = figure(g, 1.8, [lattice, lattice, lattice], x + Math.sin(a) * 0.55, z + Math.cos(a) * 0.55, a + Math.PI, true);
-    }
-  },
-  // Florian Kynman: DNA-spiral, 4,4 m
-  DNA: (g) => {
-    for (let i = 0; i < 22; i++) {
-      const y = 0.3 + i * 0.19, a = i * 0.5;
-      part(g, new THREE.SphereGeometry(0.11, 8, 6), STEEL, Math.cos(a) * 0.55, y, Math.sin(a) * 0.55);
-      part(g, new THREE.SphereGeometry(0.11, 8, 6), STEEL, -Math.cos(a) * 0.55, y, -Math.sin(a) * 0.55);
-      if (i % 2 === 0) part(g, new THREE.BoxGeometry(1.1, 0.04, 0.04), M('#c9a227'), 0, y, 0, 0, -a, 0);
-    }
-  },
-  // Mikael Åberg: pojke med cyklop, gröna stövlar och blå-röd mössa
-  Hoppare: (g) => {
-    const f = figure(g, 2.2, ['#2f7a3a', '#3b5b8f', '#e0b896']);
-    part(f, new THREE.SphereGeometry(0.17, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), M('#c0282d'), 0, 2.02, 0);
-    part(f, new THREE.BoxGeometry(0.26, 0.1, 0.1), M('#7fc4e0'), 0, 1.98, -0.13);
-  },
-  // Cristos Gianakos: två kubiska stålfåtöljer vända mot varandra
-  '2 x 3² Cube': (g) => {
-    for (const s of [1, -1]) {
-      const c = new THREE.Group(); c.position.z = s * 1.3; c.rotation.y = s > 0 ? 0 : Math.PI; g.add(c);
-      part(c, new THREE.BoxGeometry(1.2, 0.5, 1.2), STEEL, 0, 0.25, 0);
-      part(c, new THREE.BoxGeometry(1.2, 1.2, 0.15), STEEL, 0, 0.6, 0.53);
-      part(c, new THREE.BoxGeometry(0.15, 0.8, 1.2), STEEL, -0.53, 0.4, 0); part(c, new THREE.BoxGeometry(0.15, 0.8, 1.2), STEEL, 0.53, 0.4, 0);
-    }
-  },
-  // Takashi Naraha: stenar i block (granit)
-  Mandala: (g) => { for (let i = 0; i < 9; i++) part(g, new THREE.BoxGeometry(0.9, 0.9, 0.9), GRANITE, ((i % 3) - 1) * 1.05, 0.45 + (i === 4 ? 0.9 : 0), (Math.floor(i / 3) - 1) * 1.05); },
-  // Eva Marklund: världsdelarnas högsta bergstoppar
-  Snökontinenter: (g) => { [[0, 2.6], [1.2, 1.9], [-1.1, 2.1], [0.4, 1.5], [-0.4, 1.7], [1.5, 1.2], [-1.6, 1.4]].forEach(([x, h], i) => { part(g, new THREE.ConeGeometry(0.55, h, 5), ROCK, x, h / 2, (i % 2) * 0.6 - 0.3); part(g, new THREE.ConeGeometry(0.2, h * 0.3, 5), M('#f2f2ee'), x, h * 0.85, (i % 2) * 0.6 - 0.3); }); },
-  // Hiroshi Koyama: dörr i sten
-  Door: (g) => { part(g, new THREE.BoxGeometry(0.5, 3, 0.6), ROCK, -0.9, 1.5, 0); part(g, new THREE.BoxGeometry(0.5, 3, 0.6), ROCK, 0.9, 1.5, 0); part(g, new THREE.BoxGeometry(2.3, 0.5, 0.6), ROCK, 0, 3.2, 0); },
-  // Sigurður Guðmundsson: pil i sten
-  Arrow: (g) => { part(g, new THREE.BoxGeometry(0.6, 0.5, 3), ROCK, 0, 0.25, 0.5); part(g, new THREE.ConeGeometry(0.8, 1.4, 3).rotateX(-Math.PI / 2), ROCK, 0, 0.3, -1.6, 0, 0, Math.PI / 6); },
-  // Mikael Richter: uppvärmda betongsoffor
-  'Laddningsplats för ljushuvuden': (g) => { for (const x of [-1.8, 0, 1.8]) { part(g, new THREE.BoxGeometry(1.5, 0.45, 0.7), CONCRETE, x, 0.22, 0); part(g, new THREE.BoxGeometry(1.5, 0.5, 0.2), CONCRETE, x, 0.7, 0.3); } },
-  // Mariel Rosendahl: soffa i betong
-  'Taket i mitt rum är stjärnorna': (g) => { part(g, new THREE.BoxGeometry(2.4, 0.45, 0.9), CONCRETE, 0, 0.22, 0); part(g, new THREE.BoxGeometry(2.4, 0.6, 0.25), CONCRETE, 0, 0.75, 0.33); part(g, new THREE.BoxGeometry(0.25, 0.7, 0.9), CONCRETE, -1.2, 0.35, 0); part(g, new THREE.BoxGeometry(0.25, 0.7, 0.9), CONCRETE, 1.2, 0.35, 0); },
-  // Einar Höste: betongvägg 4 m hög, 34 m lång, med utbrytande plan
-  'Utbrytande plan': (g) => { for (let i = 0; i < 9; i++) part(g, new THREE.BoxGeometry(3.6, 4 - (i % 3) * 0.6, 0.4 + (i % 2) * 0.4), CONCRETE, -15 + i * 3.8, 2 - (i % 3) * 0.3, (i % 2) * 0.3, 0, (i % 3 - 1) * 0.12, 0); },
-  // Busshållplats som konstverk
-  'Station of Being': (g) => { part(g, new THREE.BoxGeometry(4, 0.15, 1.8), M('#e8e2d2'), 0, 2.6, 0); part(g, new THREE.BoxGeometry(4, 2.5, 0.08), M('#a9c6d4', { transparent: true, opacity: 0.5 }), 0, 1.3, 0.85); part(g, new THREE.BoxGeometry(2.4, 0.45, 0.45), WOOD, 0, 0.45, 0.5); },
-};
-
-// ---- Detaljerade modeller, formade och färgsatta efter foton på Wikimedia Commons ----
-// Varje modell returnerar verkets höjd (m), som styr var drönaren ställer sig.
-const rnd = (i) => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
-// Vriden, tillspetsad "låga" eller "blad" (Grön eld)
-function blade(h, w, twist, lean = 0) {
-  const N = 28, S = 14, pos = [], idx = [];
-  for (let i = 0; i <= N; i++) {
-    const t = i / N, wt = w * (0.55 + 0.75 * Math.sin(Math.PI * Math.min(1, t * 1.05 + 0.08))) * (1 - t * t * t) + 0.02;
-    const a = twist * t, ca = Math.cos(a), sa = Math.sin(a);
-    for (let j = 0; j < S; j++) {
-      const u = (j / S) * Math.PI * 2, x = Math.cos(u) * wt, z = Math.sin(u) * wt * 0.28 * (1 + 0.6 * Math.cos(u * 2) * 0.2);
-      pos.push(x * ca - z * sa + lean * t * t * h, t * h, x * sa + z * ca);
-    }
-  }
-  for (let i = 0; i < N; i++) for (let j = 0; j < S; j++) {
-    const a = i * S + j, b = i * S + ((j + 1) % S), c = a + S, d = b + S;
-    idx.push(a, c, b, b, c, d);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  return g;
-}
-// Sittande figur som kramar knäna (Heart of trees)
-function seated(g, mat, x, z, ry) {
-  const f = new THREE.Group(); f.position.set(x, 0, z); f.rotation.y = ry; g.add(f);
-  part(f, new THREE.CylinderGeometry(0.26, 0.3, 0.75, 10), mat, 0, 0.55, 0.1, -0.35, 0, 0);     // rygg/bål, lutar fram
-  part(f, new THREE.SphereGeometry(0.17, 12, 10), mat, 0, 1.02, -0.06);                          // huvud
-  for (const s of [-1, 1]) {
-    part(f, new THREE.CylinderGeometry(0.09, 0.1, 0.5, 8), mat, s * 0.13, 0.38, -0.2, -1.0, 0, 0);  // lår upp mot knät
-    part(f, new THREE.CylinderGeometry(0.08, 0.07, 0.48, 8), mat, s * 0.13, 0.27, -0.42, 0.25, 0, 0); // underben ned
-    part(f, new THREE.CylinderGeometry(0.055, 0.05, 0.5, 8), mat, s * 0.2, 0.62, -0.22, -1.25, 0, s * 0.25); // armar runt knäna
-  }
-  part(f, new THREE.BoxGeometry(0.42, 0.1, 0.3), mat, 0, 0.06, 0.05); // sittyta
-  return f;
-}
-const TREE_BARK = M('#7a6a58'), TREE_LEAF = M('#86b04a');
-function slimTree(g, x, z, h, r) {
-  part(g, new THREE.CylinderGeometry(0.07, 0.12, h, 7), TREE_BARK, x, h / 2, z);
-  for (let k = 0; k < 4; k++) part(g, new THREE.IcosahedronGeometry(r * (0.8 + rnd(x + k) * 0.4), 1), TREE_LEAF,
-    x + (rnd(k + z) - 0.5) * r, h + (rnd(k * 3 + x) - 0.3) * r * 0.9, z + (rnd(k * 7 + z) - 0.5) * r);
-}
-
-Object.assign(MODELS, {
-  // Sean Henry: naturalistisk, målad brons – mörkgrå jacka och byxor, bruna skor, står direkt på stenläggningen
-  'Standing man': (g) => {
-    const jacket = M('#3d4045'), pants = M('#33363b'), shoe = M('#5a4636'), skin = M('#b98b6e'), hair = M('#2a2420');
-    for (const s of [-1, 1]) {
-      part(g, new THREE.BoxGeometry(0.17, 0.1, 0.3), shoe, s * 0.12, 0.05, -0.04);
-      part(g, new THREE.CylinderGeometry(0.1, 0.09, 0.9, 10), pants, s * 0.12, 0.55, 0);
-      part(g, new THREE.CylinderGeometry(0.075, 0.07, 0.62, 8), jacket, s * 0.3, 1.32, 0, 0, 0, s * 0.06);
-      part(g, new THREE.SphereGeometry(0.06, 8, 6), skin, s * 0.32, 0.98, 0);
-    }
-    part(g, new THREE.CylinderGeometry(0.24, 0.21, 0.72, 12).scale(1, 1, 0.62), jacket, 0, 1.33, 0);   // jacka, bål
-    part(g, new THREE.CylinderGeometry(0.11, 0.13, 0.14, 10), jacket, 0, 1.73, 0);                       // uppfälld krage
-    part(g, new THREE.SphereGeometry(0.12, 14, 12).scale(0.88, 1.1, 0.95), skin, 0, 1.87, 0);
-    part(g, new THREE.SphereGeometry(0.123, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), hair, 0, 1.9, 0.01);
-    return 2;
-  },
-  // Vicke Lindstrand 1970: två vridna, 9 m höga lågor av grönt glas i en planteringsbädd
-  'Grön eld': (g) => {
-    const glass = M('#2f9a3e', { transparent: true, opacity: 0.86, emissive: '#0f4a16' });
-    part(g, new THREE.CylinderGeometry(2.6, 2.8, 0.35, 20), M('#5d7a3a'), 0, 0.17, 0); // planteringen
-    part(g, blade(8.4, 0.75, 1.1, -0.04), glass, -0.55, 0.35, 0);
-    part(g, blade(9.2, 0.7, -1.3, 0.05), glass, 0.55, 0.35, 0.1);
-    return 9.3;
-  },
-  // Mehmet Ali Uysal: 9 m hög klädnypa i ljust trä som nyper i en gräskulle
-  'Skin 4': (g) => {
-    const wood = M('#d9c49b'), grass = M('#5f8f3a');
-    part(g, new THREE.SphereGeometry(6, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.42, 0.75), grass, 0, -0.1, 0); // kullen
-    for (const s of [-1, 1]) {
-      // skänklar: smala i toppen, breda i mitten, spetsiga ned i kullen
-      part(g, new THREE.BoxGeometry(0.75, 4.2, 0.62), wood, s * 0.42, 6.6, 0, 0, 0, s * -0.05);
-      part(g, new THREE.BoxGeometry(0.9, 4.4, 0.62), wood, s * 0.52, 2.6, 0, 0, 0, s * 0.11);
-    }
-    part(g, new THREE.CylinderGeometry(0.42, 0.42, 0.7, 20).rotateX(Math.PI / 2), wood, 0, 4.6, 0);
-    part(g, new THREE.CylinderGeometry(0.2, 0.2, 0.72, 16).rotateX(Math.PI / 2), M('#2a2a2a'), 0, 4.6, 0); // fjäderhålet
-    return 9;
-  },
-  // Ernst Nordin 1969: ett "moln" av polerade fyrkantsrör i rostfritt stål på fyra långa sneda ben
-  'Norra skenet': (g) => {
-    const steel = M('#e3e7ea', { emissive: '#3a4046' }), shade = M('#b8bec4');
-    const cl = new THREE.Group(); cl.position.set(0, 6.2, 0); cl.rotation.z = -0.12; g.add(cl);
-    for (let i = 0; i < 420; i++) {
-      const u = rnd(i) * 2 - 1, v = rnd(i + 500) * 2 - 1, w = rnd(i + 900) * 2 - 1;
-      if (u * u + v * v + w * w > 1) continue;
-      const L = 0.6 + rnd(i + 77) * 1.6;
-      part(cl, new THREE.BoxGeometry(0.3, L, 0.3), i % 4 ? steel : shade, u * 3.0, v * 2.3 + u * 0.5, w * 2.2);
-    }
-    for (const [x, z, rz, rx] of [[-1.6, -0.7, 0.18, 0.1], [-0.4, 0.8, 0.05, -0.12], [0.9, -0.6, -0.08, 0.1], [1.8, 0.6, -0.2, -0.1]])
-      part(g, new THREE.BoxGeometry(0.3, 6, 0.3), steel, x, 3, z, rx, 0, rz);
-    for (const [x, z] of [[-2.1, -1], [-0.6, 1.2], [1.3, -0.9], [2.3, 0.9]]) part(g, new THREE.BoxGeometry(0.9, 0.08, 0.9), CONCRETE, x * 0.85, 0.04, z * 0.75);
-    return 9;
-  },
-  // Jaume Plensa 2007: tre sittande bronsfigurer som kramar knäna, var och en vid foten av ett ungt träd
-  'Heart of trees': (g) => {
-    const br = M('#4b4540');
-    [[0, 0, 0.3], [-6.5, 3.5, 1.9], [5.5, 4, -2.2]].forEach(([x, z, ry], k) => {
-      seated(g, br, x, z, ry);
-      slimTree(g, x - Math.sin(ry) * 0.45, z - Math.cos(ry) * 0.45, 5.5 + k * 0.6, 1.1);
-    });
-    return 2.5;
-  },
-  // Cristos Gianakos: två rostiga cortenstålkuber med urtag för sits, vända mot varandra
-  '2 x 3² Cube': (g) => {
-    const cor = M('#7e4128');
-    for (const s of [1, -1]) {
-      const c = new THREE.Group(); c.position.set(s * 2.4, 0, s * 0.6); c.rotation.y = s > 0 ? -Math.PI / 2 : Math.PI / 2; g.add(c);
-      part(c, new THREE.BoxGeometry(1.3, 0.55, 1.3), cor, 0, 0.275, 0);
-      part(c, new THREE.BoxGeometry(1.3, 0.75, 0.42), cor, 0, 0.925, 0.44);
-      part(c, new THREE.BoxGeometry(0.28, 0.75, 0.9), cor, -0.51, 0.925, -0.2); part(c, new THREE.BoxGeometry(0.28, 0.75, 0.9), cor, 0.51, 0.925, -0.2);
-    }
-    return 1.3;
-  },
-  // Döbelnmonumentet 1867: grå sten – sockel, smalare postament med medaljong och spetsgavel
-  Döbelnmonumentet: (g) => {
-    const st = M('#8f979c'), dk = M('#6c7479');
-    part(g, new THREE.BoxGeometry(2.2, 1.4, 2.2), st, 0, 0.7, 0);
-    part(g, new THREE.BoxGeometry(2.4, 0.15, 2.4), dk, 0, 1.45, 0);
-    part(g, new THREE.BoxGeometry(1.4, 2.2, 1.4), st, 0, 2.6, 0);
-    part(g, new THREE.BoxGeometry(1.6, 0.18, 1.6), dk, 0, 3.75, 0);
-    part(g, new THREE.ConeGeometry(1.05, 0.7, 4).rotateY(Math.PI / 4), st, 0, 4.2, 0);
-    for (const r of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
-      const m = part(g, new THREE.CylinderGeometry(0.42, 0.42, 0.08, 20).rotateX(Math.PI / 2), M('#5e7a86'), Math.sin(r) * 0.72, 2.95, Math.cos(r) * 0.72);
-      m.rotation.y = r;
-    }
-    return 4.6;
-  },
-  // Stig Lindberg: grönpatinerad fontän – pelare med blad och skålar, en fågel överst, i en bassäng
-  Fontänskulptur: (g) => {
-    const pat = M('#5f8b72'), water = M('#6fa8c4', { transparent: true, opacity: 0.8 });
-    part(g, new THREE.CylinderGeometry(4, 4.1, 0.5, 28), M('#9b9890'), 0, 0.25, 0);
-    part(g, new THREE.CylinderGeometry(3.7, 3.7, 0.08, 28), water, 0, 0.48, 0);
-    [[0, 0, 4.4], [-1.5, 0.3, 3.2], [1.5, -0.2, 3.5], [-0.6, 1.3, 2.6], [0.9, 1.1, 2.4], [0.3, -1.3, 2.8]].forEach(([x, z, h], i) => {
-      part(g, new THREE.BoxGeometry(0.5, h, 0.5), pat, x, 0.5 + h / 2, z, 0, i, 0);
-      part(g, new THREE.CylinderGeometry(0.7, 0.25, 0.5, 6), pat, x, 0.5 + h + 0.1, z, 0, i, 0);            // skål
-      part(g, new THREE.BoxGeometry(0.9, 0.06, 0.45), pat, x + 0.35, 0.5 + h * 0.6, z, 0, i * 0.7, 0.5);    // blad
-    });
-    const bird = new THREE.Group(); bird.position.set(0, 5.6, 0); g.add(bird);
-    part(bird, new THREE.CylinderGeometry(0.04, 0.04, 0.6, 6), pat, 0, -0.3, 0);
-    part(bird, new THREE.SphereGeometry(0.22, 10, 8).scale(1.4, 0.8, 0.7), pat, 0, 0.1, 0);
-    part(bird, new THREE.ConeGeometry(0.15, 0.5, 6).rotateZ(-1.2), pat, 0.3, 0.35, 0);
-    part(bird, new THREE.BoxGeometry(0.4, 0.05, 0.3), pat, -0.35, 0.2, 0, 0, 0, 0.6);
-    return 6;
-  },
-  // Lev!: glasväggen ritas med stationstunneln (station.js)
-  'Lev!': (g) => { part(g, new THREE.BoxGeometry(0.25, 0.5, 0.1), GRANITE, 0, 0.25, 0); return 3.6; },
-  // Väsen: bronsrelief, en fjäderlik, spretig gestalt på en husvägg
-  Väsen: (g) => {
-    const br = M('#5a4532');
-    part(g, new THREE.BoxGeometry(2.6, 3.4, 0.06), M('#cbbfae'), 0, 1.7, -0.12);
-    for (let i = 0; i < 11; i++) {
-      const a = -1.2 + i * 0.26 + (rnd(i) - 0.5) * 0.3, L = 0.8 + rnd(i + 9) * 1.1;
-      part(g, new THREE.CylinderGeometry(0.03, 0.09, L, 6), br, Math.sin(a) * L * 0.4, 1.8 + Math.cos(a) * L * 0.4 * (i % 2 ? 1 : -1), 0.03, 0, 0, -a + (i % 2 ? 0 : Math.PI));
-    }
-    part(g, new THREE.SphereGeometry(0.35, 10, 8).scale(1.4, 1, 0.4), br, 0.1, 2, 0.05);
-    return 3.4;
-  },
-  // Apollon (350-årsjubileet): rödbrun bronsfigur med kikare och fågel på granitsockel
-  'Apollon 350': (g) => {
-    const br = M('#6e4b38'), skin = br;
-    part(g, new THREE.BoxGeometry(1.2, 0.35, 1.2), M('#5b5552'), 0, 0.17, 0);
-    part(g, new THREE.BoxGeometry(0.8, 0.15, 0.6), br, 0, 0.42, 0);
-    const f = figure(g, 1.85, [br, br, skin]); f.position.y = 0.5;
-    part(g, new THREE.CylinderGeometry(0.07, 0.09, 1.6, 8), br, -0.42, 1.25, -0.1, 0, 0, -0.18);          // kikaren
-    part(g, new THREE.ConeGeometry(0.4, 0.9, 8), br, 0.05, 1.05, 0.02);                                  // draperi
-    part(g, new THREE.SphereGeometry(0.09, 8, 6).scale(1.5, 1, 1), br, 0.3, 1.82, 0);                    // fågeln
-    return 2.4;
-  },
-  // Delad kontinuitet: böjda, sammanflätade band i aluminium på smala ben
-  'Delad kontinuitet': (g) => {
-    const al = M('#c3c8cc', { side: THREE.DoubleSide });
-    part(g, new THREE.TorusGeometry(0.75, 0.2, 4, 40).scale(1.3, 1, 0.12), al, -0.8, 1.35, 0, 0, 0.2, 0.25);
-    part(g, new THREE.TorusGeometry(0.62, 0.17, 4, 40).scale(1.1, 1, 0.12), al, 0.7, 1.45, 0.1, 0, -0.35, -0.3);
-    part(g, new THREE.TorusGeometry(0.4, 0.12, 4, 32).scale(1, 1, 0.12), al, 0.05, 1.2, 0.05, 1.2, 0, 0);
-    for (const x of [-1, 0.4, 1.2]) part(g, new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6), al, x, 0.45, 0);
-    return 2.2;
-  },
-  // Delarna och helheten: sex smala, rostbruna stålskivor med vita, sneda toppar på en gräskulle
-  'Delarna och helheten': (g) => {
-    const cor = M('#7a3020'), white = M('#eeeeea');
-    part(g, new THREE.SphereGeometry(5, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.18, 0.7), M('#6b9440'), 0, 0, 0);
-    for (let i = 0; i < 6; i++) {
-      const h = 3.2 + (i % 3) * 0.5 + (i > 2 ? 0.3 : 0), x = -1 + i * 0.42, z = (i % 2) * 0.35;
-      part(g, new THREE.BoxGeometry(0.34, h, 0.6), cor, x, 0.6 + h / 2, z);
-      part(g, new THREE.BoxGeometry(0.36, 0.14, 0.75), white, x, 0.6 + h + 0.05, z, 0.45, 0, 0);
-    }
-    return 4.8;
-  },
-  // Laddningsplats för ljushuvuden: svängda betongbänkar med lysande ringar ("glorior") på stänger
-  'Laddningsplats för ljushuvuden': (g) => {
-    const halo = M('#fff3cf', { emissive: '#ffe9a8' });
-    [[-1.3, 0.8, Math.PI + 0.5], [2.2, -5, Math.PI - 0.3], [4.6, -6.5, Math.PI - 0.3]].forEach(([x, z, ry]) => {
-      const b = new THREE.Group(); b.position.set(x, 0, z); b.rotation.y = ry; g.add(b);
-      part(b, new THREE.BoxGeometry(1.8, 0.45, 0.7), CONCRETE, 0, 0.3, 0);
-      part(b, new THREE.CylinderGeometry(1.2, 1.2, 0.5, 16, 1, true, -0.75, 1.5).scale(1, 1, 0.35), CONCRETE, 0, 0.8, -0.05);
-      for (const s of [-0.45, 0.45]) {
-        part(b, new THREE.CylinderGeometry(0.02, 0.02, 1.4, 6), STEEL, s, 1.25, 0.25);
-        part(b, new THREE.TorusGeometry(0.22, 0.05, 8, 20), halo, s, 2.0, 0.25, -0.5, 0, 0);
-      }
-    });
-    return 2.2;
-  },
-  // Byst över Gustav Rosén: ljus granit på rödaktigt granitpostament med inskriftstavla
-  'Gustav Rosén': (g) => {
-    part(g, new THREE.BoxGeometry(0.75, 1.5, 0.7), M('#a07a72'), 0, 0.75, 0);
-    part(g, new THREE.BoxGeometry(0.6, 0.35, 0.03), M('#4a4a48'), 0, 1.15, -0.36);
-    part(g, new THREE.BoxGeometry(0.72, 0.45, 0.45), M('#a8a49c'), 0, 1.72, 0);
-    part(g, new THREE.CylinderGeometry(0.12, 0.15, 0.2, 10), M('#a8a49c'), 0, 2.02, 0);
-    part(g, new THREE.SphereGeometry(0.2, 14, 12).scale(0.85, 1.1, 0.95), M('#a8a49c'), 0, 2.28, 0);
-    return 2.5;
-  },
-  // Najad (1946): liggande kvinnofigur, rödbrun, på stenpostament ute i en damm
-  Najad: (g) => {
-    const br = M('#8b6a52');
-    part(g, new THREE.BoxGeometry(1.0, 0.9, 0.8), M('#7d746a'), 0, 0.45, 0);
-    part(g, new THREE.BoxGeometry(0.7, 0.3, 0.5), M('#7d746a'), 0, 1.05, 0);
-    const f = new THREE.Group(); f.position.y = 1.2; g.add(f);
-    part(f, new THREE.CylinderGeometry(0.15, 0.18, 0.55, 10), br, 0.25, 0.3, 0, 0, 0, 0.35);      // bål, lutad
-    part(f, new THREE.SphereGeometry(0.11, 10, 8), br, 0.38, 0.65, 0);
-    part(f, new THREE.CylinderGeometry(0.03, 0.04, 0.4, 6), br, 0.32, 0.8, 0, 0, 0, -0.6);          // armen över huvudet
-    for (const z of [-0.08, 0.08]) part(f, new THREE.CylinderGeometry(0.07, 0.05, 1.0, 8), br, -0.35, 0.08, z, 0, 0, 1.45);
-    return 2;
-  },
-  // Eris i Sweden Solar System: liten grå betongkula med ett ringspår och en djup krater, på en vit cylinder
-  '(136199) Eris': (g) => {
-    part(g, new THREE.CylinderGeometry(0.2, 0.2, 0.9, 16), M('#efefef'), 0, 0.45, 0);
-    part(g, new THREE.SphereGeometry(0.35, 20, 14), M('#7c7e78'), 0, 1.2, 0);
-    part(g, new THREE.TorusGeometry(0.352, 0.012, 4, 32), M('#2b2b2b'), 0, 1.2, 0, 0.5, 0.8, 0);
-    part(g, new THREE.CylinderGeometry(0.12, 0.12, 0.05, 16).rotateX(Math.PI / 2), M('#1e1e1e'), -0.12, 1.28, -0.31);
-    return 1.6;
-  },
-});
-
+// Verk som är ritade efter foto ligger i art-models.js
+const MODELS = { ...SCULPT, 'Lev!': (g) => { part(g, new THREE.BoxGeometry(0.25, 0.5, 0.1), GRANITE, 0, 0.25, 0); return 3.6; } }; // Lev! är glasväggen i station.js
 
 // ---- Mer detaljerade allmänna former för verk utan egen modell ----
 // (efter typ, material och namn – stiliserade, inte kopior av verken)
@@ -488,35 +147,18 @@ function abstract(g, a, mat, y0, h) {
 }
 // Namngivna verk som saknar egen modell men där motivet är känt till typen
 const NAMED = {
-  'Tellus': (g) => { plinth(g, 1.1, 0.9); part(g, new THREE.SphereGeometry(0.85, 32, 24), MATS.stone, 0, 1.75, 0); part(g, new THREE.TorusGeometry(0.86, 0.04, 8, 48), MATS.patina, 0, 1.75, 0, Math.PI / 2 - 0.4, 0, 0.2); return 2.6; },
   'Ask och Embla': (g) => { plinth(g, 1.6, 0.4); body(g, 2.0, MATS.wood, 0.4, 'stand', -0.3, 0, 0.3); body(g, 1.9, MATS.wood, 0.4, 'arms', 0.3, 0, -0.3); return 2.6; },
-  'Man- häst- vagn': (g) => {
-    const m = MATS.bronze, horse = new THREE.Group(); horse.position.set(0, 0, 0.6); g.add(horse);
-    part(horse, new THREE.CapsuleGeometry(0.32, 1.1, 4, 12), m, 0, 1.2, 0, Math.PI / 2);
-    part(horse, new THREE.CapsuleGeometry(0.14, 0.55, 4, 10), m, 0, 1.6, 0.75, -0.7);
-    part(horse, new THREE.CapsuleGeometry(0.12, 0.38, 4, 10), m, 0, 1.75, 1.05, 0.9);
-    for (const x of [-0.18, 0.18]) for (const z of [-0.5, 0.5]) part(horse, new THREE.CapsuleGeometry(0.06, 0.8, 4, 8), m, x, 0.5, z);
-    part(g, new THREE.BoxGeometry(1.1, 0.4, 1.3), m, 0, 0.75, -1.1); for (const x of [-0.6, 0.6]) part(g, new THREE.TorusGeometry(0.4, 0.05, 6, 20), m, x, 0.45, -1.1, 0, Math.PI / 2, 0);
-    body(g, 1.75, m, 0, 'stride', 0.75, 0.9, 0); return 2.2;
-  },
+
   'Flower': (g) => { part(g, new THREE.CylinderGeometry(0.12, 0.2, 1.2, 10), MATS.stone, 0, 0.6, 0); for (let i = 0; i < 6; i++) part(g, new THREE.SphereGeometry(0.45, 14, 10), MATS.stone, Math.sin(i) * 0.4, 1.35, Math.cos(i) * 0.4, 0, i, 0).scale.set(0.5, 0.18, 1); part(g, new THREE.SphereGeometry(0.2, 14, 10), M('#a59f93'), 0, 1.4, 0); return 1.6; },
-  '3D π': (g) => { const pts = []; for (let i = 0; i < 120; i++) { const t = i / 119; pts.push(new THREE.Vector3(Math.cos(t * 18) * (0.9 - t * 0.5), t * 3, Math.sin(t * 18) * (0.9 - t * 0.5))); } part(g, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 240, 0.07, 8), MATS.alu, 0, 0.3, 0); plinth(g, 0.9, 0.3); return 3.3; },
   'Measurement of Time': (g) => { plinth(g, 1.4, 0.35); for (let i = 0; i < 9; i++) part(g, new THREE.BoxGeometry(1.1, 0.4 + i * 0.22, 0.04), MATS.glass, 0, 0.35 + (0.4 + i * 0.22) / 2, -0.6 + i * 0.15); return 2.6; },
-  'Karyatid': (g) => { plinth(g, 0.8, 0.4); body(g, 2.1, MATS.wood, 0.4); part(g, new THREE.BoxGeometry(0.8, 0.25, 0.8), MATS.wood, 0, 2.6, 0); return 2.85; },
-  'Gestalt i storm': (g) => { plinth(g, 0.9, 1.0); body(g, 1.9, MATS.bronze, 1.0, 'lean'); return 2.9; },
-  'Solglädje': (g) => { plinth(g, 0.8, 0.7); body(g, 1.5, MATS.bronze, 0.7, 'arms'); return 2.4; },
-  'Jägmästaren': (g) => { plinth(g, 1.2, 0.8); body(g, 1.85, MATS.bronze, 0.8, 'stride', -0.15, 0); const d = new THREE.Group(); d.position.set(0.45, 0.8, 0.1); g.add(d); part(d, new THREE.CapsuleGeometry(0.12, 0.45, 4, 10), MATS.bronze, 0, 0.35, 0, Math.PI / 2); part(d, new THREE.SphereGeometry(0.11, 12, 10), MATS.bronze, 0, 0.55, 0.35); for (const z of [-0.2, 0.2]) part(d, new THREE.CylinderGeometry(0.03, 0.03, 0.3, 6), MATS.bronze, 0, 0.15, z); return 2.7; },
   'Goja': (g) => { plinth(g, 0.9, 0.6); body(g, 1.7, MATS.bronze, 0.6, 'stand'); return 2.3; },
-  'Julia': (g) => { plinth(g, 1.0, 0.3); const h = part(g, new THREE.SphereGeometry(0.9, 28, 22), MATS.iron, 0, 2.0, 0); h.scale.set(0.75, 1.5, 0.9); return 3.4; },
-  'I want to be heard, I want to be found': (g) => { plinth(g, 0.9, 0.5); body(g, 1.75, MATS.bronze, 0.5, 'arms'); return 2.4; },
-  'Odelman': (g) => { plinth(g, 1.0, 0.5); body(g, 1.9, MATS.stone, 0.5); return 2.4; },
 };
 
 function marker(a) {
   const g = new THREE.Group();
   const special = MODELS[a.n];
   if (special) {
-    a.mh = special(g) || 3;
+    a.mh = special(g) || 3; bake(g);
     const b = new THREE.Box3().setFromObject(g); // verkets utbredning, så att drönaren inte ställer sig i det
     a.mr = Math.max(-b.min.x, b.max.x, -b.min.z, b.max.z);
     const p = plaque(a); p.position.set(Math.min(a.mr + 0.6, 6), 0, Math.min(a.mr * 0.5 + 0.8, 4)); g.add(p);
@@ -568,6 +210,24 @@ const PHOTO_VIEW = {
   'Väsen': { wall: true, y0: 0.4, hh: 3, fov: 63.4, t: 0.17, f: 0.92, u: 0.55, h: 0.6 },
   'Döbelnmonumentet': { b: 90, fov: 37.8, t: 0.42, f: 0.655, u: 0.33, h: 0.64 },
   'Wilhelm Peterson-Berger': { b: 215, fov: 63, t: 0.115, f: 1.25, u: 0.5, h: 0.62 },
+  'Listen': { b: 225, fov: 66, t: 0.215, f: 0.96, u: 0.5, h: 0.72 },
+  'Gustav II Adolf': { b: 201, fov: 63.3, t: 0.24, f: 0.95, u: 0.5, h: 0.62 },
+  'Hoppare': { b: 200, fov: 63.5, t: 0.01, f: 0.99, u: 0.36, h: 0.42 },
+  'Tellus': { b: 180, fov: 44.7, t: 0.2, f: 0.7, u: 0.53, h: 0.42 },
+  'Julia': { b: 282, fov: 54, t: 0.095, f: 0.94, u: 0.43, h: 0.95 },
+  'Gestalt i storm': { b: 215, fov: 44.7, t: 0.055, f: 0.955, u: 0.53, h: 0.45 },
+  'Jägmästaren': { b: 200, fov: 37.2, t: 0.12, f: 0.93, u: 0.55, h: 0.05 },
+  'Eoner': { b: 90, fov: 44.7, t: 0.3, f: 0.74, u: 0.5, h: 0 },
+  '3D π': { wall: true, off: 1, y0: 0, hh: 1.67, fov: 44.7, t: 0.285, f: 1.4, u: 0.52, h: 0.35 },
+  'Snökontinenter': { b: 215, d: 24, fov: 21, t: 0.4, f: 0.57, u: 0.3, h: 0.52, r: 72 },
+  'Odelman': { b: 240, fov: 44.7, t: 0.205, f: 0.87, u: 0.53, h: 0.5 },
+  'Arrow': { b: 315, fov: 63.3, t: 0.19, f: 0.94, u: 0.5, h: 0.45 },
+  'Solglädje': { b: 300, fov: 44.7, t: 0.09, f: 0.93, u: 0.5, h: 0.47 },
+  'Door': { b: 200, fov: 43.5, t: 0.04, f: 0.97, u: 0.48, h: 0.4 },
+  'Utbrytande plan': { wall: true, y0: 4.2, hh: 4.6, fov: 25.3, t: 0.26, f: 0.59, u: 0.59, h: 0.8 },
+  'Taket i mitt rum är stjärnorna': { b: 200, fov: 27.7, t: 0.2, f: 0.64, u: 0.5, h: 0.42 },
+  'Rhysome II': { b: 180, fov: 17.2, t: 0.365, f: 0.6, u: 0.505, h: 0.5 },
+  'Nobody puts Baby in a corner': { wall: true, y0: 10.5, hh: 1.5 }, // neontext, inget fritt foto
   '(136199) Eris': { wall: true, off: 1.8, y0: 0.7, hh: 0.85, fov: 40, t: 0.07, f: 0.97, u: 0.5, h: 0.25 }, // står inomhus: visas utanför entrén
   'Skin 4': { b: 280, fov: 27, t: 0.1, f: 0.73, u: 0.545, h: 0.68 },
   '2 x 3² Cube': { b: 25, fov: 45, t: 0.38, f: 0.62, u: 0.5, h: 0.27, r: -58 },
@@ -578,13 +238,14 @@ const PHOTO_VIEW = {
 };
 const RAD = Math.PI / 180;
 
+const insideAny = (x, z, buildings) => buildings.some(({ r, b }) => { if (b || Math.abs(r[0][0] - x) > 420 || Math.abs(r[0][1] - z) > 420) return false; let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < ((r[j][0] - r[i][0]) * (z - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; });
 // Närmaste husvägg: punkt på väggen och utåtriktning
 function nearestWall(x, z, buildings) {
   let best = null;
-  const near = buildings.filter((b) => Math.abs(b.r[0][0] - x) < 200 && Math.abs(b.r[0][1] - z) < 200);
+  const near = buildings.filter((b) => Math.abs(b.r[0][0] - x) < 420 && Math.abs(b.r[0][1] - z) < 420);
   const inside = (X, Z) => near.some((b) => { let c = false; for (let i = 0, j = b.r.length - 1; i < b.r.length; j = i++) { const p = b.r[i], q = b.r[j]; if ((p[1] > Z) !== (q[1] > Z) && X < ((q[0] - p[0]) * (Z - p[1])) / (q[1] - p[1]) + p[0]) c = !c; } return c; });
   for (const b of near) {
-    if (b.b || Math.abs(b.r[0][0] - x) > 200 || Math.abs(b.r[0][1] - z) > 200) continue;
+    if (b.b || Math.abs(b.r[0][0] - x) > 420 || Math.abs(b.r[0][1] - z) > 420) continue;
     let A = 0; b.r.forEach((p, i) => { const q = b.r[(i + 1) % b.r.length]; A += p[0] * q[1] - q[0] * p[1]; });
     b.r.forEach((p, i) => {
       const q = b.r[(i + 1) % b.r.length], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz); if (L < 3) return;
@@ -596,37 +257,25 @@ function nearestWall(x, z, buildings) {
   return best && best.d < 45 ? best : null;
 }
 
-// Fris längs en fasad: mörka tecken på ett ljust band
-function relief(a) {
-  const g = new THREE.Group(), h = a.pv.hh * 0.62, w = 15, y = a.pv.y0 + a.pv.hh / 2, band = new THREE.MeshLambertMaterial({ color: '#cfccc4' }), dark = new THREE.MeshLambertMaterial({ color: '#1d2438' });
-  const add = (geo, mat, x, z, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; g.add(m); };
-  add(new THREE.BoxGeometry(w, h * 1.25, 0.08), band, 0, 0);
-  for (let k = 0, x = -w / 2 + 0.5; x < w / 2 - 0.4; k++, x += 0.62) {
-    if (k % 8 === 7) continue; // mellanrum vid pelarna
-    const t = (k * 5) % 4;
-    if (t === 0) add(new THREE.TorusGeometry(h * 0.33, h * 0.11, 5, 14), dark, x, 0.07);
-    else if (t === 1) add(new THREE.BoxGeometry(h * 0.2, h * 0.9, 0.08), dark, x, 0.07);
-    else if (t === 2) { add(new THREE.BoxGeometry(h * 0.16, h * 0.95, 0.08), dark, x, 0.07, 0.6); add(new THREE.BoxGeometry(h * 0.16, h * 0.95, 0.08), dark, x, 0.07, -0.6); }
-    else add(new THREE.TorusGeometry(h * 0.36, h * 0.13, 5, 12, Math.PI), dark, x, 0.07, Math.PI / 2);
-  }
-  g.position.set(a.x, gy(a.x, a.z), a.z);
-  return g;
-}
-
 export function buildArt(list = [], buildings = []) {
   const group = new THREE.Group();
   for (const a of list) {
-    const v = a.ph && PHOTO_VIEW[a.n]; let ang = null;
+    const v = (a.ph || PHOTO_VIEW[a.n]?.wall) && PHOTO_VIEW[a.n]; let ang = null;
     if (v) {
       a.pv = { ...v };
       if (v.wall) { const w = nearestWall(a.x, a.z, buildings); if (w) { const o = v.off || 0.2; a.x = w.x + w.nx * o; a.z = w.z + w.nz * o; a.pv.b = Math.atan2(w.nx, -w.nz) / RAD; } else delete a.pv; }
       if (a.pv) ang = Math.atan2(Math.sin(a.pv.b * RAD), -Math.cos(a.pv.b * RAD)) + (v.r || 0) * RAD; // framsidan mot fotografen
     }
-    if (a.pv?.y0 > 3) { a.mh = a.pv.y0 + a.pv.hh; a.mr = 1; const g = relief(a); g.rotation.y = ang; group.add(g); continue; } // högt på en fasad
+    if (a.pv?.y0 > 3) { a.mh = a.pv.y0 + a.pv.hh; a.mr = 1; const g = (ONWALL[a.n] || ONWALL['TIllvarons former'])(a); g.position.set(a.x, gy(a.x, a.z), a.z); g.rotation.y = ang; group.add(g); continue; } // högt på en fasad
+    // Verk som enligt kartan står i eller tätt intill en vägg flyttas ut så att de syns; målningar och reliefer läggs mot väggen
+    if (!a.pv) { const w = nearestWall(a.x, a.z, buildings), flat = /väggmålning|mosaik|relief/.test(a.t); if (w && (flat ? w.d < 12 : w.d < 1.6 || insideAny(a.x, a.z, buildings))) { const o = flat ? 0.3 : 1.9; a.x = w.x + w.nx * o; a.z = w.z + w.nz * o; a.nb = Math.atan2(w.nx, w.nz); ang = a.nb; } }
     const g = marker(a); if (ang != null) g.rotation.y = ang;
     group.add(g);
   }
-  return { group, count: list.length };
+  // Små verk ritas bara när man är i närheten
+  const setView = (pos) => { for (const g of group.children) g.visible = (g.position.x - pos.x) ** 2 + (g.position.z - pos.z) ** 2 < (g.userData.big ? 900 : 350) ** 2; };
+  list.forEach((a, i) => { if (group.children[i]) group.children[i].userData.big = (a.mh || 0) > 4.5; });
+  return { group, count: list.length, setView };
 }
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -709,7 +358,7 @@ export class ArtTour {
   // från hållet vi kommer ifrån. Punkten och siktlinjen ska vara fria från hus.
   // Samma kameraläge som i fotot: avståndet ur verkets storlek i bilden, ögonhöjden ur horisonten
   _photoView(a) {
-    const v = a.pv; if (!v) return null;
+    const v = a.pv; if (!v || !a.ph) return null;
     const T = Math.tan((v.fov * RAD) / 2), ar = a.ph.ar || 1.33, tilt = Math.atan((v.h - 0.5) * 2 * T), el = (y) => tilt + Math.atan((0.5 - y) * 2 * T);
     const base = gy(a.x, a.z) + (v.y0 || 0), h = v.hh || a.mh || 3, d = v.d || Math.max(1.1, Math.min(90, h / Math.max(0.02, Math.tan(el(v.t)) - Math.tan(el(v.f)))));
     const ux = Math.sin(v.b * RAD), uz = -Math.cos(v.b * RAD);
@@ -729,6 +378,8 @@ export class ArtTour {
 
   _viewpoint(a, from) {
     const pv = this._photoView(a); if (pv) return pv;
+    if (a.pv?.wall) { const ux = Math.sin(a.pv.b * RAD), uz = -Math.cos(a.pv.b * RAD), y = gy(a.x, a.z) + a.pv.y0 + a.pv.hh / 2; for (const r of [16, 12, 9, 6]) { const x = a.x + ux * r, z = a.z + uz * r; if (!this.grid.hit(x, y, z, 0.6) || r === 6) return { x, y, z, ang: Math.atan2(ux, uz), r, pitch: 0, yaw: Math.atan2(ux, uz) }; } } // skylt högt på en fasad: rakt framifrån
+    if (a.nb != null) from = { x: a.x + Math.sin(a.nb) * 9, z: a.z + Math.cos(a.nb) * 9 };
     const g = gy(a.x, a.z), h = a.mh || 3;
     // som ett foto: verket fyller ungefär två tredjedelar av bildhöjden, ögonhöjd 1,7 m
     let r = Math.min(20, Math.max(3.5, h * 1.15 + 1.5));

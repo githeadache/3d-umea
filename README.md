@@ -86,6 +86,8 @@ Hovrätten, Tullkammaren, Smörasken) får höga spröjsade fönster med stenomf
 överstycke, våningsband, hörnkedjor och en entréportal (trappa, pardörr, pilastrar, fronton och lyktor)
 mot närmaste gata.
 
+Knappt 40 av verken är ritade efter foton i `src/art-models.js` (kroppar och djur som mjuka former längs en bana, plåt och reliefer
+avritade punkt för punkt); `bake()` slår ihop varje verk till en eller två meshar. Karyatid och Ask och Embla är tolkade efter titeln.
 Konstverk utan egen modell får en stiliserad form efter typ och material: figurer på profilerad sockel,
 byster, minnesstenar med plakett, väggverk med procedurell mosaik/målning/relief och abstrakta former
 (brons och sten mjuka, metall geometrisk, glas i skivor). Ett tiotal verk har egna former efter motivet
@@ -168,6 +170,9 @@ inte uppmätt. `src/details.js` ritar dem som instanser efter fönsterfacken och
 efter laserdata, kommunens snedbilder från 2019 och foton på Wikimedia Commons; måtten ligger i `src/torget-plan.js`.
 `scripts/torget.mjs` ger husen rätt fotavtryck och kollision i `data/umea.json` (`b.own` = ritas för hand), bryter ut huset
 mot torget ur hotellkvarteret och gör träden på Rådhusesplanaden till björkar. Körs sist i `npm run fetch-osm`.
+
+Bostadshuset vid torget, bussterminalen, stationshallen, plattformstaken, kontaktledningarna, bullerskärmen och cykeltaken mot
+Haga ritas i `src/resecentrum.js`.
 
 **Stationstunneln.** `station-tunnel.mjs` läser golv, ramper och trappor för Sara Lidmans tunnel vid Umeå C ur markhöjdmodellen
 och lägger dem i `data.dig`. `src/dig.js` har konturerna och kollisionen under jord, `src/station.js` skär hål i marken och
@@ -412,6 +417,8 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 
 ## Struktur
 
+- `scripts/art-photos.mjs` – fria foton av konstverken från Wikimedia Commons (kan köras ensamt)
+- `scripts/torget.mjs` – fotavtryck, kollision och träd runt Järnvägstorget
 - `scripts/fetch-osm.mjs` – hämtar OSM via Overpass, projicerar till meter kring Rådhustorget
 - `scripts/landmarks.mjs` – de 50 landmärkena med form och färg
 - `src/city.js` – mark, vägar, broar, älven, grönytor
@@ -428,6 +435,8 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 - `scripts/terrain.mjs` / `src/terrain.js` – höjddata och terräng
 - `src/autopilot.js` – automatisk åtta-rutt
 - `src/art.js` – konstverk och konstrundan
+- `src/art-models.js` – modellerna av konstverken, efter foto
+- `src/torget.js`, `src/umea-c.js`, `src/resecentrum.js`, `src/torget-plan.js` – husen runt Järnvägstorget och Umeå C
 - `scripts/ortho.mjs` – satellitbild som marktextur
 - `src/touch.js` – pekskärmsstyrning för mobil
 - `src/drone.js` – drönarmodell och flygfysik

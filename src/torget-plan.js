@@ -27,6 +27,18 @@ export const HOUSES = [
 export const ST = { O: [172.27, -468.39], U: [0.8071, 0.5904], N: [-0.5904, 0.8071], L: 36.92, D: 13.7, m0: 8.5, m1: 28.1, front: 1.64, up: -0.35, ground: 11.5, wing: 17.5, wingR: 22.3, eave: 21.9, ridge: 26.5, cross: [13.2, 23.4], crossR: 27.7 };
 export const stXZ = (u, v) => [ST.O[0] + ST.U[0] * u + ST.N[0] * v, ST.O[1] + ST.U[1] * u + ST.N[1] * v];
 
+// Bostadshuset vid torget (sex våningar): östra sidan från söder till norr, västra från norr till söder
+export const TOWER = { E: [[90.5, -445.5], [90.7, -455.4], [91.4, -462.6], [93.2, -469.8], [94.8, -482.4]], W: [[84, -488.5], [80.4, -477.3], [78.1, -467.1], [76.9, -452.4], [76.6, -444.6]] };
+// Bussterminalen: gatulinjen från väster till öster och sicksacklinjen mot bussarna, varannan sida är en hållplats
+export const TERMINAL = {
+  street: [[25.5, -526.5], [28.5, -528.7], [73.5, -497.3], [83.2, -490.8]],
+  yard: [[27.03, -519.2], [32.73, -518], [32.33, -515.6], [38.23, -514.2], [37.63, -511.7], [43.73, -510], [43.23, -507.5], [49.23, -506], [48.53, -503.8], [54.23, -501.3], [53.03, -499.1], [58.53, -495.9], [57.13, -493.8], [62.53, -490.2], [60.63, -487.9], [65.33, -484.1], [63.43, -481.7], [68.13, -477.4], [65.63, -474.9], [70.23, -470.4], [67.33, -467.8], [71.73, -463], [68.23, -460.4], [71.73, -455.5], [71.73, -452.5], [76.8, -450.5]],
+};
+export const HALLEN = [[139, -493.9], [145.5, -504.5], [160.4, -493.2], [153.7, -483.3]];
+// Plattformstak (mittlinje, spårsidan till höger om a→b: n = (-dz, dx)) och kontaktledningsbryggor (södra och norra stolpen)
+export const PLATFORMS = [{ a: [221.6, -453.2], b: [143.2, -509.8], deep: 3.8 }, { a: [33, -614.9], b: [173.3, -509.4], deep: 4.8 }];
+export const GANTRY = [[[28.1, -597.2], [40.5, -614]], [[73, -559.3], [85.6, -578.6]], [[118.5, -525.9], [131.4, -544.9]], [[143.4, -511.6], [155.9, -529]], [[164.5, -497.2], [175.6, -513.5]], [[192, -477], [203.2, -490.5]], [[221, -455.6], [231.5, -470]]];
+
 export const len = (l) => { let s = 0; for (let i = 1; i < l.length; i++) s += Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); return s; };
 export function along(l, s) {
   for (let i = 1; i < l.length; i++) { const L = Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); if (s <= L || i === l.length - 1) { const t = s / L; return [l[i - 1][0] + (l[i][0] - l[i - 1][0]) * t, l[i - 1][1] + (l[i][1] - l[i - 1][1]) * t]; } s -= L; }
