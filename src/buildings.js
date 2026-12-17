@@ -834,6 +834,9 @@ export class BuildingGrid {
         }
   }
   hit(x, y, z, r = 0.4) {
+    return this._house(x, y, z, r) || this.decks?.hit(x, y, z, r) || null;
+  }
+  _house(x, y, z, r) {
     const list = this.map.get(Math.floor(x / this.cell) * 100003 + Math.floor(z / this.cell));
     if (!list) return null;
     for (const c of list) {

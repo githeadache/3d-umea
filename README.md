@@ -174,6 +174,16 @@ mot torget ur hotellkvarteret och gör träden på Rådhusesplanaden till björk
 Bostadshuset vid torget, bussterminalen, stationshallen, plattformstaken, kontaktledningarna, bullerskärmen och cykeltaken mot
 Haga ritas i `src/resecentrum.js`.
 
+**Rådhustorget.** Rådhuset, Stora Hotellet, tegelhusen väster om torget och husen på torgets norra sida (`src/centrum.js`) samt
+kvarteret Utopia med Comfort Hotel Winn (`src/utopia.js`) är ritade för hand efter samma slags underlag. `prepCentrum` körs när
+datan läses in: den märker husen som egna, lägger till det gula huset på torgets norra sida, som saknas i kartdatan, och ger
+Utopia samma volymer i kollisionen som i bilden. Utopias östra del var inte färdigbyggd på snedbilderna och är därför mer ungefärlig.
+
+**Broar och tunnlar för drönaren.** `src/airspace.js` gör brobanor, brofästen och tunnelmynningar till fasta hinder: man kan flyga
+under och landa på broarna, men inte igenom dem. Bara stationstunneln har ett riktigt rum att flyga i; övriga tunnelmynningar är
+väggar. Konstrundan räknar ut en fri väg till varje verk och går in under bron när verket står där. Verk som enligt kartan står
+inomhus visas utanför huset, med en rad om det i rutan.
+
 **Stationstunneln.** `station-tunnel.mjs` läser golv, ramper och trappor för Sara Lidmans tunnel vid Umeå C ur markhöjdmodellen
 och lägger dem i `data.dig`. `src/dig.js` har konturerna och kollisionen under jord, `src/station.js` skär hål i marken och
 ritar tunnelrummet och glasväggen *Lev!* (mönstret är en fri tolkning). Skriptet körs sist i `npm run fetch-osm`.
@@ -436,6 +446,8 @@ Satellitbild: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (Contains modifi
 - `src/autopilot.js` – automatisk åtta-rutt
 - `src/art.js` – konstverk och konstrundan
 - `src/art-models.js` – modellerna av konstverken, efter foto
+- `src/centrum.js`, `src/centrum-delar.js`, `src/utopia.js` – husen runt Rådhustorget och byggklossarna till dem
+- `src/airspace.js` – broar och tunnelmynningar som hinder, fri väg för konstrundan
 - `src/torget.js`, `src/umea-c.js`, `src/resecentrum.js`, `src/torget-plan.js` – husen runt Järnvägstorget och Umeå C
 - `scripts/ortho.mjs` – satellitbild som marktextur
 - `src/touch.js` – pekskärmsstyrning för mobil

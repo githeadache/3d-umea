@@ -16,6 +16,8 @@ import { setDig } from './dig.js';
 import { buildStation, cutHole, touchesDig } from './station.js';
 import { buildTorget } from './torget.js';
 import { buildUmeaC } from './umea-c.js';
+import { buildCentrum, prepCentrum } from './centrum.js';
+import { Decks } from './airspace.js';
 import { buildResecentrum } from './resecentrum.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
@@ -581,6 +583,7 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
     if (!t) { t = { group: new THREE.Group(), x0: gx * size, z0: gz * size, size, b: [], trees: [], lamps: [], cars: [], furn: [] }; tiles.set(k, t); t.group.name = `ruta_${size}_${gx}_${gz}`; group.add(t.group); }
     return t;
   };
+  if (data.buildings.some((b) => b.own)) prepCentrum(data); // husen vid Rådhustorget ritas för hand
   data.buildings.forEach((b, i) => { b.__i = i; tileAt(b.r[0][0], b.r[0][1]).b.push(b); });
   const split = (flat, stride, key) => { for (let i = 0; i < flat.length; i += stride) tileAt(flat[i], flat[i + 1])[key].push(...flat.slice(i, i + stride)); };
   split(data.trees || [], 4, 'trees');
@@ -636,7 +639,7 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
     });
     group.add(buildStation(data, url, version, renderer));
   }
-  const torget = data.buildings.some((b) => b.own) ? [buildTorget(), buildUmeaC(), buildResecentrum()] : [];
+  const torget = data.buildings.some((b) => b.own) ? [buildTorget(), buildUmeaC(), buildResecentrum(), buildCentrum()] : [];
   for (const g of torget) { group.add(g); for (const m of g.children) tris += m.geometry.attributes.position.count / 3; } // husen runt Järnvägstorget, ritade för hand
   const nearTrees = buildNearTrees(data.trees || []);
   nearTrees.group.userData.noExport = true; // närbilds-träden finns redan som vanliga träd
@@ -644,7 +647,7 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
   const setView = (pos, dist, treeR) => {
     nearTrees.update(pos, treeR);
     art.setView(pos);
-    for (const g of torget) g.visible = Math.hypot(pos.x - 150, pos.z + 420) - 200 < dist;
+    for (const g of torget) { const c = g.name === 'rådhustorget'; g.visible = Math.hypot(pos.x - (c ? 10 : 150), pos.z + (c ? -10 : 420)) - (c ? 210 : 200) < dist; }
     sharp?.update(pos, Math.min(dist, dist > 1200 ? 650 : 350));
     for (const t of tiles.values()) {
       const dx = Math.max(t.x0 - pos.x, 0, pos.x - t.x0 - t.size), dz = Math.max(t.z0 - pos.z, 0, pos.z - t.z0 - t.size);
@@ -679,11 +682,13 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
     bus.setVisible?.(on || riding);
     bus.obstacleGap = on ? traffic.gapAhead : null;
   };
+  const decks = new Decks(data);
+  bus.ceiling = (x, y, z) => decks.ceiling(x, y, z);
   snowAll(group);
   const minimap = createMinimap(data, bus);
 
   return {
-    group, grid: Object.assign(new BuildingGrid(colliders), { ground: (x, z, y) => Math.max(0, groundUnder(x, z, y ?? 1e9)), surface: gy }), bounds: b, update, setTraffic, setView, tiles: tiles.size, art: data.art || [],
+    group, grid: Object.assign(new BuildingGrid(colliders), { ground: (x, z, y) => Math.max(0, groundUnder(x, z, y ?? 1e9)), surface: gy, decks }), bounds: b, update, setTraffic, setView, tiles: tiles.size, art: data.art || [],
     nearTrees, bus, traffic, minimap, meta: { origin: data.origin, bounds: data.bounds, terrain: { level: data.terrain?.level } }, stats: { buildings: colliders.length, trees: trees.count, lamps: lamps.count, cars: cars.count, boats: boats.count, tris: Math.round(tris + trees.tris + lamps.tris + cars.tris + boats.tris + furn.tris + hedges.tris), furniture: furn.count },
   };
 }

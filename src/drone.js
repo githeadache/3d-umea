@@ -143,7 +143,7 @@ export class Drone {
       } else {
         // Studs mot vägg: tillbaka till förra positionen, tappa fart
         this.pos.copy(prev);
-        if (grid.hit(this.pos.x, this.pos.y, this.pos.z, RADIUS)) this.pos.y = hit.top + RADIUS + 0.1;
+        if (grid.hit(this.pos.x, this.pos.y, this.pos.z, RADIUS)) this.pos.y = hit.deck && this.pos.y < (hit.top + hit.base) / 2 ? hit.base - RADIUS - 0.1 : hit.top + RADIUS + 0.1;
         this.vel.multiplyScalar(-0.25);
         impact = Math.max(impact, speed / 8);
       }

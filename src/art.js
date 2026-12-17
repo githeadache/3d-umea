@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clear, wayOut } from './airspace.js';
 import { groundAt } from './terrain.js';
 import { SCULPT, ONWALL, bake } from './art-models.js';
 
@@ -248,7 +249,7 @@ function nearestWall(x, z, buildings) {
     if (b.b || Math.abs(b.r[0][0] - x) > 420 || Math.abs(b.r[0][1] - z) > 420) continue;
     let A = 0; b.r.forEach((p, i) => { const q = b.r[(i + 1) % b.r.length]; A += p[0] * q[1] - q[0] * p[1]; });
     b.r.forEach((p, i) => {
-      const q = b.r[(i + 1) % b.r.length], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz); if (L < 3) return;
+      const q = b.r[(i + 1) % b.r.length], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz); if (L < 1.2) return;
       const s = Math.max(0.05, Math.min(0.95, ((x - p[0]) * dx + (z - p[1]) * dz) / (L * L))), X = p[0] + dx * s, Z = p[1] + dz * s, d = Math.hypot(X - x, Z - z), k = A > 0 ? 1 : -1;
       const nx = (k * dz) / L, nz = (-k * dx) / L;
       if ((!best || d < best.d) && ![0.5, 3, 6].some((o) => inside(X + nx * o, Z + nz * o))) best = { d, x: X, z: Z, nx, nz }; // bara väggar med fri plats utanför
@@ -261,6 +262,8 @@ export function buildArt(list = [], buildings = []) {
   const group = new THREE.Group();
   for (const a of list) {
     const v = (a.ph || PHOTO_VIEW[a.n]?.wall) && PHOTO_VIEW[a.n]; let ang = null;
+    const inne = insideAny(a.x, a.z, buildings) && !/väggmålning|mosaik|relief/.test(a.t);
+    if (inne && PHOTO_VIEW[a.n]?.wall && !(PHOTO_VIEW[a.n].y0 > 3)) a.inne = true;
     if (v) {
       a.pv = { ...v };
       if (v.wall) { const w = nearestWall(a.x, a.z, buildings); if (w) { const o = v.off || 0.2; a.x = w.x + w.nx * o; a.z = w.z + w.nz * o; a.pv.b = Math.atan2(w.nx, -w.nz) / RAD; } else delete a.pv; }
@@ -269,6 +272,7 @@ export function buildArt(list = [], buildings = []) {
     if (a.pv?.y0 > 3) { a.mh = a.pv.y0 + a.pv.hh; a.mr = 1; const g = (ONWALL[a.n] || ONWALL['TIllvarons former'])(a); g.position.set(a.x, gy(a.x, a.z), a.z); g.rotation.y = ang; group.add(g); continue; } // högt på en fasad
     // Verk som enligt kartan står i eller tätt intill en vägg flyttas ut så att de syns; målningar och reliefer läggs mot väggen
     if (!a.pv) { const w = nearestWall(a.x, a.z, buildings), flat = /väggmålning|mosaik|relief/.test(a.t); if (w && (flat ? w.d < 12 : w.d < 1.6 || insideAny(a.x, a.z, buildings))) { const o = flat ? 0.3 : 1.9; a.x = w.x + w.nx * o; a.z = w.z + w.nz * o; a.nb = Math.atan2(w.nx, w.nz); ang = a.nb; } }
+    if (a.nb != null && inne) a.inne = true;
     const g = marker(a); if (ang != null) g.rotation.y = ang;
     group.add(g);
   }
@@ -345,11 +349,11 @@ export class ArtTour {
     // Börja vid verket närmast drönaren
     let best = Infinity;
     this.list.forEach((a, k) => { const d = Math.hypot(a.x - fromPos.x, a.z - fromPos.z); if (d < best) { best = d; this.i = k; } });
-    this.on = true; this.phase = 'climb'; this.view = null;
+    this.on = true; this.phase = 'climb'; this.view = null; this.path = null;
     this._show();
   }
-  stop() { this.on = false; this.photoAlpha = 0; this._photo(0); if (this.panel) this.panel.hidden = true; }
-  next(step = 1) { if (!this.on) return; this.i = (this.i + step + this.list.length) % this.list.length; this.phase = 'climb'; this.view = null; this.photoAlpha = 0; this._show(); }
+  stop() { this.on = false; this.path = null; this.photoAlpha = 0; this._photo(0); if (this.panel) this.panel.hidden = true; }
+  next(step = 1) { if (!this.on) return; this.i = (this.i + step + this.list.length) % this.list.length; this.phase = 'climb'; this.view = null; this.path = null; this.photoAlpha = 0; this._show(); }
 
   get current() { return this.on ? this.list[this.i] : null; }
 
@@ -404,23 +408,30 @@ export class ArtTour {
     return g + 62;
   }
 
+  // Färdvägen från p till utsiktspunkten v. Ligger någon av dem under en bro eller ett tak tas vägen ut i det fria först.
+  _plan(p, v) {
+    const g = this.grid, P = (q, v, near, look) => ({ x: q.x, y: q.y, z: q.z, v, near, look });
+    if (Math.hypot(v.x - p.x, v.z - p.z) < 60 && clear(g, p, v, 0.9)) return [P(v, 7, 1, true)];
+    const out = wayOut(g, p) || [p], inn = wayOut(g, v) || [v], a = out[out.length - 1], b = inn[inn.length - 1], cy = this._cruise(a.x, a.z, b.x, b.z);
+    const path = out.slice(1).map((q) => P(q, 5, 0.6));
+    path.push(P({ x: a.x, y: cy, z: a.z }, 8, 2), P({ x: b.x, y: cy, z: b.z }, 20, 3));
+    inn.reverse().forEach((q, i) => path.push(P(q, i ? 4 : 7, 0.6, true)));
+    return path;
+  }
+
   // Returnerar önskad kameralutning (radianer) eller null
   fly(dt, drone) {
     const a = this.list[this.i], p = drone.pos;
-    if (!this.view) this.view = this._viewpoint(a, p);
+    if (!this.view) { this.view = this._viewpoint(a, p); this.path = null; }
     const v = this.view;
+    if (!this.path) this.path = this._plan(p, v);
     let lookAt = null;
-    if (this.phase === 'climb') {
-      const cy = this._cruise(p.x, p.z, v.x, v.z);
-      const d = Math.hypot(v.x - p.x, v.z - p.z);
-      if (d < 40) this.phase = 'descend';
-      else if (steer(drone, p.x, cy, p.z, 8, dt) < 2) this.phase = 'travel';
-    } else if (this.phase === 'travel') {
-      const cy = this._cruise(p.x, p.z, v.x, v.z);
-      if (steer(drone, v.x, cy, v.z, 20, dt) < 6) this.phase = 'descend';
-    } else if (this.phase === 'descend') {
-      if (steer(drone, v.x, v.y, v.z, 7, dt) < 1) { this.phase = 'view'; this.t = 0; this.orbit = v.ang; }
-      lookAt = a;
+    if (this.phase === 'climb' || this.phase === 'travel' || this.phase === 'descend') {
+      // Följ den planerade vägen punkt för punkt: ut i det fria, upp, över stan, ned och in under tak eller bro
+      const q = this.path[0], last = this.path.length === 1;
+      const d = steer(drone, q.x, q.y, q.z, q.v, dt);
+      if (q.look) lookAt = a;
+      if (d < (last ? 1 : q.near)) { if (last) { this.phase = 'view'; this.t = 0; this.orbit = v.ang; this.dir = 1; } else this.path.shift(); }
     } else if (a.ph) {
       // Står still där fotot togs; fotot glimmar till över vyn, sedan nästa verk
       this.t += dt;
@@ -432,10 +443,10 @@ export class ArtTour {
     } else {
       // Inget foto: kretsa sakta runt verket i 12 s
       this.t += dt;
-      this.orbit += dt * 0.12;
-      const r = v.r, x = a.x + Math.sin(this.orbit) * r, z = a.z + Math.cos(this.orbit) * r, y = gy(x, z) + (v.y - gy(v.x, v.z));
-      if (this.grid.hit(x, y, z, 1.5)) this.orbit -= dt * 0.12; // stanna hellre än att flyga in i ett hus
-      else steer(drone, x, y, z, 4, dt);
+      const pos = (o) => { const x = a.x + Math.sin(o) * v.r, z = a.z + Math.cos(o) * v.r; return { x, y: gy(x, z) + (v.y - gy(v.x, v.z)), z }; };
+      const o = this.orbit + this.dir * dt * 0.12, c = pos(o), ahead = pos(o + this.dir * 0.1);
+      // Hus eller bro i vägen: vänd och kretsa åt andra hållet
+      if (!clear(this.grid, c, ahead, 0.9)) { this.dir = -this.dir; steer(drone, p.x, p.y, p.z, 4, dt); } else { this.orbit = o; steer(drone, c.x, c.y, c.z, 4, dt); }
       lookAt = a;
       if (this.t > 12) this.next();
     }
@@ -463,7 +474,7 @@ export class ArtTour {
     const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
     this.panel.innerHTML = `<div class="art-n">${esc(a.n)}${a.alt ? ` <span>(${esc(a.alt)})</span>` : ''}</div>` +
       (meta ? `<div class="art-m">${esc(meta)}</div>` : '') + (kind ? `<div class="art-k">${esc(kind.charAt(0).toUpperCase() + kind.slice(1))}</div>` : '') +
-      (a.d ? `<div class="art-d">${esc(a.d)}</div>` : '') +
+      (a.d ? `<div class="art-d">${esc(a.d)}</div>` : '') + (a.inne ? '<div class="art-d">Står inomhus enligt kartan. Här visas det utanför huset.</div>' : '') +
       `<div class="art-f">Konstrundan · verk ${this.i + 1} av ${this.list.length}<span class="art-keys"> · N nästa, B förra, K avsluta</span> · Källa: OpenStreetMap${a.ph ? ' · foto: Wikimedia Commons' : ''}</div>`;
     this.panel.hidden = false;
   }

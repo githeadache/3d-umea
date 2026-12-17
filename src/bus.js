@@ -395,7 +395,9 @@ export function buildBus(data) {
         this.camYaw = this.camFresh ? b.yaw : this.camYaw + d * (1 - Math.exp(-dt * 2.2));
         const cx = Math.sin(this.camYaw), cz = Math.cos(this.camYaw);
         const tx = b.pos.x - cx * 19 + cz * 2.5, tz = b.pos.z - cz * 19 - cx * 2.5;
-        const ty = Math.max(b.pos.y, groundAt(tx, tz)) + 7.5;
+        let ty = Math.max(b.pos.y, groundAt(tx, tz)) + 7.5;
+        // Under en bro sänks kameran i god tid så att den följer med under brobanan
+        if (this.ceiling) for (const k of [-6, -3, 0, 3, 6, 10, 15]) ty = Math.min(ty, Math.max(b.pos.y + 2.2, this.ceiling(tx + cx * k, b.pos.y + 2.4, tz + cz * k) - 0.8));
         if (this.camFresh) this.cam.set(tx, ty, tz);
         else this.cam.lerp({ x: tx, y: ty, z: tz }, 1 - Math.exp(-dt * 5));
         drone.pos.copy(this.cam);
