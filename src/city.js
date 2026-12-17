@@ -14,6 +14,8 @@ import { groundMaterial, orthoMaterial, orthoTiles } from './ground.js';
 import { setTerrain, groundUnder, surfaceAt, terrainGeometry, terrainPatch, hasTerrain, groundUv } from './terrain.js';
 import { setDig } from './dig.js';
 import { buildStation, cutHole, touchesDig } from './station.js';
+import { buildTorget } from './torget.js';
+import { buildUmeaC } from './umea-c.js';
 
 // Markskikten (mark, gräs, vatten, vägar …) ligger bara centimeter ovanför
 // varandra. Djupbufferten kan inte skilja dem på avstånd (z-fighting = flimmer),
@@ -633,11 +635,14 @@ float wave(vec2 p) { return wn(p * 0.9 + uT * vec2(0.5, 0.25)) * 0.5 + wn(p * 0.
     });
     group.add(buildStation(data, url, version, renderer));
   }
+  const torget = data.buildings.some((b) => b.own) ? [buildTorget(), buildUmeaC()] : [];
+  for (const g of torget) { group.add(g); for (const m of g.children) tris += m.geometry.attributes.position.count / 3; } // husen runt Järnvägstorget, ritade för hand
   const nearTrees = buildNearTrees(data.trees || []);
   nearTrees.group.userData.noExport = true; // närbilds-träden finns redan som vanliga träd
   group.add(nearTrees.group);
   const setView = (pos, dist, treeR) => {
     nearTrees.update(pos, treeR);
+    for (const g of torget) g.visible = Math.hypot(pos.x - 170, pos.z + 360) - 140 < dist;
     sharp?.update(pos, Math.min(dist, dist > 1200 ? 650 : 350));
     for (const t of tiles.values()) {
       const dx = Math.max(t.x0 - pos.x, 0, pos.x - t.x0 - t.size), dz = Math.max(t.z0 - pos.z, 0, pos.z - t.z0 - t.size);

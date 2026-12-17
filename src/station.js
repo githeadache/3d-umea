@@ -52,7 +52,7 @@ const paveTex = () => canvas(512, 512, (g, w) => { const r = rng(5); g.fillStyle
 const ribTex = () => canvas(64, 64, (g, w, h) => { g.fillStyle = '#c3c2bd'; g.fillRect(0, 0, w, h); g.fillStyle = '#8b8a86'; g.fillRect(0, 0, w, 14); g.fillStyle = '#dddcd7'; g.fillRect(0, 34, w, 12); });
 
 // Samlar trianglar med färg
-class Build {
+export class Build {
   constructor() { this.p = []; this.n = []; this.c = []; this.col = new THREE.Color(); }
   quad(a, b, c, d, hex) { // moturs sett framifrån
     const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]], n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], L = Math.hypot(...n) || 1;

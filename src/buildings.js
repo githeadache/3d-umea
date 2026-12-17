@@ -723,6 +723,10 @@ export function buildBuildings(list) {
     if (!b.b && g - base > 1.6) floorBase = base + 0.4;
     const parts = partsOf(b, ring, g), planes = parts.some((p) => p.pitched);
     const heightAt = (x, z) => topOf(parts, x, z);
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+    colliders.push({ ring, base, eave, top: Math.max(top, ...(b.rp ? [eave] : [])), parts, minX: x0, maxX: x1, minZ: z0, maxZ: z1, name: b.n });
+    if (b.own) return; // ritas för hand (torget.js, umea-c.js), här bara för kollision
     // Liten nyansvariation så att lika hus inte ser kopierade ut
     const shade = 0.92 + ((i * 2654435761) % 1000) / 1000 * 0.14;
     const calm = (c) => { const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; return c.lerp(tmpC.setRGB(l, l, l), 0.3).multiplyScalar(0.9); }; // linjär färg i varmt solljus blir annars för mättad
@@ -799,9 +803,6 @@ export function buildBuildings(list) {
       }
     }
 
-    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-    for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
-    colliders.push({ ring, base, eave, top: Math.max(top, ...(b.rp ? [eave] : [])), parts, minX: x0, maxX: x1, minZ: z0, maxZ: z1, name: b.n });
   });
   const wallMesh = new THREE.Mesh(walls.geometry('wall'), wallMaterial());
   const roofMesh = new THREE.Mesh(roofs.geometry(true), roofMaterial());
