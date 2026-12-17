@@ -5,7 +5,7 @@ import * as THREE from 'three';
 // [x, y, z, radie] i meter (x = öster, z = söder, origo = Rådhustorget).
 export const RINGS = [
   [0, 30, 80, 6],
-  [60, 22, 260, 6],
+  [60, 27, 260, 6],
   [110, 8, 450, 5],
   [195, 4, 531, 3], // under östra bron
   [330, 9, 610, 5],
